@@ -1,66 +1,116 @@
 # Nuvita Estomaterapia — Integration Progress & Handoff
 
-Last updated: 2026-11-06 (stage R1 — reliability)
+Last updated: 2026-11-30 (wrap-up and restart point — documentation only; nothing changed in the repository between 2026-11-06 and 2026-11-30)
 
 ## What this project is
 Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux/nuvita) into the new Nuvita Estomaterapia, using the nuvita-psi codebase as the FULL base (security, access rules, tenancy, audit, redirects, automatic messages, screen structure). Only clinical/typing screens and clinical content change from Psychology to Stomatherapy. nuvita-psi is the premium reference. Master plan (source of truth) lives in the Claude.ai project doc "Plano mestre"; THIS file is the engineering handoff — read it FIRST.
 
+## Current state (2026-11-30)
+- Stages 1–4, 5a, 5b, 5c and R1 are DONE and merged into `estomaterapia/integracao` (PRs #18–#25 and #27–#32; integracao HEAD f7e6b65 = merge of #32).
+- `main` contains the new base through the accidental merge #26, with NO deploy. Production = 7520a9b = branch `producao/2026-10-21`.
+  NEVER deploy from `main` before Phase 4.
+- Infrastructure target changed on 2026-11-25: Hostinger VPS + Coolify (see INFRASTRUCTURE DECISION). Execution has no date yet; until then
+  production stays exactly as it is.
+
 ## INCIDENT — main (read this)
-- main contém a base nova desde 05/11 (PR #26, merge acidental, sem deploy). Produção = 7520a9b = branch producao/2026-10-21. Nunca fazer deploy a partir da main antes da Fase 4.
+- `main` has contained the new base since 2026-11-05 (PR #26, accidental merge, no deploy). Production = 7520a9b = branch `producao/2026-10-21`.
+  Never deploy from `main` before Phase 4.
 - Only CI ran on main after the merge (deploy workflows are `if: ${{ false }}` / workflow_dispatch). Do NOT revert and do NOT touch main. Any production hotfix branches off `producao/2026-10-21`.
 
 ## HARD RULES (do not break)
 - NEVER push to or merge into `main`. Production (nuvita-api, real patients) deploys from main.
 - All work goes through PRs into `estomaterapia/integracao`. Merge with "Create a merge commit" — NEVER squash or rebase (would flatten the junction commit and lose history).
-- Deploy workflows (deploy-api.yml, deploy-web.yml, deploy-pages.yml) are DISABLED on purpose (`if: ${{ false }}` + only workflow_dispatch). Do NOT re-enable. They point at the PSI service/WIF; re-enabling with this tree on main would overwrite the live PSI service. Reactivate only in Phase 4.
+- Deploy workflows (deploy-api.yml, deploy-web.yml, deploy-pages.yml) are DISABLED on purpose (`if: ${{ false }}` + only workflow_dispatch). Do NOT re-enable. They point at the PSI service/WIF; re-enabling with this tree on main would overwrite the live PSI service. In Phase 4 they are REPLACED by Coolify webhooks (see INFRASTRUCTURE DECISION), not reactivated.
 - Read the OLD nuvita code from the first parent of the junction commit: `git show b908c02^1:<path>`.
 - Compliance: regulatory entities are never hard-deleted — soft-delete/version + audit trail. audit_logs validates its event enum on write: new events must be added to the enum.
 - Anti-invention: never invent regulatory facts, product data, lengths, codes, or legal basis. If unknown, leave blank and flag for Erico.
 
 ## Branch / PR state
-- PR #18 merged: base import. Junction commit b908c02 (two parents), tree identical to nuvita-psi@125d189. Deploys disabled, CI enabled for estomaterapia/**.
-- PR #19 merged: roles. PSICOLOGO -> ENFERMEIRO (no PSICOLOGO as a role anywhere), crp -> coren, no MEDICO. Roles: SUPER_ADMIN, ADMIN, ENFERMEIRO, SECRETARIA, PACIENTE. Authorization matrix green, no row relaxed.
-- PR #20 merged: clinical flow foundation. Patient field `classificacoes` (array IU/FA/OT, multiple, at least one). Flow eligibility = classificacoes is exactly {IU}. EtapaFluxoClinico (9 stages) kept as the IU pipeline. avancarEtapaFluxo = single mutation point (forward-only, swallows errors, ignores non-eligible). Manual advance: ADMIN/SECRETARIA/ENFERMEIRO/SUPER_ADMIN. Audit PIPELINE_STAGE_CHANGED + PACIENTE_CLASSIFICACAO_ALTERADA. FluxoClinicoPage lists IU-only patients. Automatic triggers and per-patient FluxoPacientePage NOT ported yet.
-- PR #21 merged: produtos + entregas. Operational catalog (empty, no boot seed) + deliveries. confirmarEntrega -> avancarEtapaFluxo CONCLUIDO (ignores non-IU). Audit PRODUTO_* and ENTREGA_*.
-- PR #22 merged: catalog. Product `tipo` freed from fixed enum to validated string (old values still valid). Two Cure Dextra catheters in scripts/seed-sondas-cure-dextra.mjs (NOT executed): codigo ICC 510795/510796, tipo cateter_cure_dextra, sexo universal, embalagem standard, projeto SIGMA (ProjetoCatalogo enum gained SIGMA), french 12/14, comprimentoCm absent, no regulatory data.
-- PR #23 merged: checklist-documentos (all items RECEBIDO -> AGUARDANDO_CONSULTA_MEDICA; soft delete) and followup (ELEGIVEL -> eligibility notice + APTO_AGUARDANDO_CONTATO; NAO_ELEGIVEL -> NAO_ELEGIVEL). Eligibility notice only for patients inside the flow (same criterion as avancarEtapaFluxo). Web sections in the patient page.
-- PR #24 merged: captacao (public PIN form, fail-closed guard; collection `capitacao_paciente` kept; lead -> patient [IU] at AGUARDANDO_ATENDIMENTO; PATCH /captacao/:id to complete a lead before export) and avaliacao-iu (create -> AVALIACAO_IU; collection `avaliacoes_iu`). avaliacaoIuId now validated in followup and entregas. Follow-up form has an origin-assessment picker.
-- PR #25 merged: cobrancas — patient charge REGISTRY + notices (no payment processing; mercado-pago untouched). Per-clinic evaluation value (default R$ 220,00 in one constant), derived `vencida`, manual mark-paid, logical cancel, monthly summary, e-mail/WhatsApp notice (template TODO(conteudo)).
-  - NOTE: commit 044deb6 (clinic-level GET /cobrancas list + payment-method dialog on mark-paid) was pushed to `estomaterapia/etapa4b-financeiro` AFTER #25 was merged, so it is NOT in integracao. Needs its own PR if wanted.
-- PR #26 merged by accident: `estomaterapia/integracao` -> `main` (see INCIDENT above).
-- PR #27 merged: stage 5a — nursing consultation core (docs/etapas/ETAPA-5A-CONSULTA.md).
-- PR #28 merged: commit 044deb6 (clinic-level charge list + payment method on mark-paid), merged with integracao, no conflicts.
-- PR #29 merged: charge type `consulta_enfermagem`; manual "consulta de avaliação" charge REMOVED (double-charge risk); setting renamed
-  to `valorConsultaCentavos` (default `VALOR_CONSULTA_PADRAO_CENTAVOS` = 22000).
-- PR #30 merged: stage 5b — IU and anal-incontinence assessment modules + consultation attachments (docs/etapas/ETAPA-5B-IU-ANAL.md).
-- PR #31 merged: stage 5c — lesion registry (`lesoes`), FERIDA module (classification FA), ABI, image consent (`consentimentos_imagem`),
-  photo measurement (geometry only, zero AI), read-only lesion history, outcome re-apply route — see docs/etapas/ETAPA-5C-FERIDAS.md.
-- Stage R1 PR (branch `estomaterapia/r1-confiabilidade`): reliability fixes from an external review — see the "Stage R1" section below.
+All PRs below are MERGED into `estomaterapia/integracao` (except #26, which went to `main`).
+
+| PR | Stage | Content |
+|----|-------|---------|
+| #18 | 1 — base import | Junction commit b908c02 (two parents), tree identical to nuvita-psi@125d189. Deploys disabled, CI enabled for estomaterapia/**. |
+| #19 | 2 — roles | PSICOLOGO -> ENFERMEIRO (no PSICOLOGO as a role anywhere), crp -> coren, no MEDICO. Roles: SUPER_ADMIN, ADMIN, ENFERMEIRO, SECRETARIA, PACIENTE. Authorization matrix green, no row relaxed. |
+| #20 | 2 — clinical flow foundation | Patient field `classificacoes` (array IU/FA/OT, multiple, at least one). Flow eligibility = classificacoes is exactly {IU}. EtapaFluxoClinico (9 stages) kept as the IU pipeline. avancarEtapaFluxo = single mutation point (forward-only, swallows errors, ignores non-eligible). Manual advance: ADMIN/SECRETARIA/ENFERMEIRO/SUPER_ADMIN. Audit PIPELINE_STAGE_CHANGED + PACIENTE_CLASSIFICACAO_ALTERADA. FluxoClinicoPage lists IU-only patients. Automatic triggers and per-patient FluxoPacientePage NOT ported yet. |
+| #21 | 3 — produtos + entregas | Operational catalog (empty, no boot seed) + deliveries. confirmarEntrega -> avancarEtapaFluxo CONCLUIDO (ignores non-IU). Audit PRODUTO_* and ENTREGA_*. |
+| #22 | 3 — catalog | Product `tipo` freed from fixed enum to validated string. Two Cure Dextra catheters in scripts/seed-sondas-cure-dextra.mjs (NOT executed): codigo ICC 510795/510796, tipo cateter_cure_dextra, sexo universal, embalagem standard, projeto SIGMA, french 12/14, comprimentoCm absent, no regulatory data. |
+| #23 | 4 — checklist + follow-up | checklist-documentos (all items RECEBIDO -> AGUARDANDO_CONSULTA_MEDICA; soft delete) and followup (ELEGIVEL -> eligibility notice + APTO_AGUARDANDO_CONTATO; NAO_ELEGIVEL -> NAO_ELEGIVEL). Eligibility notice only for patients inside the flow. |
+| #24 | 4 — captação + avaliação IU | Public PIN form, fail-closed guard; collection `capitacao_paciente` kept; lead -> patient [IU] at AGUARDANDO_ATENDIMENTO; PATCH /captacao/:id. avaliacao-iu (create -> AVALIACAO_IU; collection `avaliacoes_iu`). |
+| #25 | 4b — cobranças | Patient charge REGISTRY + notices (no payment processing; mercado-pago untouched). Per-clinic value, derived `vencida`, manual mark-paid, logical cancel, monthly summary, e-mail/WhatsApp notice (template TODO(conteudo)). |
+| #26 | — (ACCIDENT) | `estomaterapia/integracao` -> `main`, merged by accident, no deploy. See INCIDENT. |
+| #27 | 5a — nursing consultation core | docs/etapas/ETAPA-5A-CONSULTA.md. |
+| #28 | 4b — Q4/Q6 | Commit 044deb6: clinic-level GET /cobrancas list + payment-method dialog on mark-paid (had been pushed after #25 was merged). |
+| #29 | 4b — charge type `consulta_enfermagem` | Manual "consulta de avaliação" charge REMOVED (double-charge risk); setting renamed to `valorConsultaCentavos` (default `VALOR_CONSULTA_PADRAO_CENTAVOS` = 22000). |
+| #30 | 5b — IU + anal incontinence | Assessment modules + consultation attachments (docs/etapas/ETAPA-5B-IU-ANAL.md). |
+| #31 | 5c — feridas | Lesion registry (`lesoes`), FERIDA module (FA), ABI, image consent (`consentimentos_imagem`), photo measurement (geometry only, zero AI), read-only lesion history, outcome re-apply route (docs/etapas/ETAPA-5C-FERIDAS.md). |
+| #32 | R1 — reliability | External-review fixes + owner decisions A/B/C — see "Stage R1" below. |
+
 - CLASSIFICATION MEANING (corrected in 5b, confirmed by Erico): IU = incontinência urinária E anal; FA = feridas; OT = ostomias.
   Stage 2 had recorded FA = "incontinência fecal" and OT = "outras áreas" (a deduction). Enum values/data unchanged.
 
+## INFRASTRUCTURE DECISION (2026-11-25 — supersedes the 2026-10-09 plan to consolidate on GCP)
+SUPERSEDED, not a cutover target anymore: Cloud Run, Secret Manager, Atlas (Flex or M10 — that choice no longer exists), Firebase Hosting as the
+API entry point, GitHub Actions deploy workflows. Any later mention of them in this file is historical or refers to the CURRENT production only.
+- **Target:** one Hostinger VPS in São Paulo, managed by Coolify: NestJS API + BullMQ worker, MongoDB and Redis in containers. MongoDB only on
+  the internal network, NO public port. Files stay on Cloudflare R2. Front end: Firebase or the VPS — TO DECIDE.
+- **Backup 3-2-1:** daily MongoDB dump by Coolify sent to R2, ENCRYPTED (confirm whether Coolify encrypts; if not, add encryption) + Hostinger's
+  automatic daily VPS backup as the second layer + a restore tested and recorded BEFORE the cutover.
+- **Hardening:** firewall only 80/443/SSH, SSH by key only, root login disabled, automatic updates, 2FA on Coolify.
+- **Deploy:** GitHub Actions/Cloud Run replaced by Coolify webhooks.
+- **Legal pending:** Hostinger data processing agreement and Privacy Policy (lawyer).
+- **Execution:** no date yet. Until then production stays as it is.
+
 ## NEXT ACTIONS (in order)
-1. Review/merge the stage R1 PR (#32) into estomaterapia/integracao (merge commit). Owner decisions for the R1 stops are applied (see the
-   "R1 — owner decisions" block below). Still pending from 5c: image-consent term text (TODO(legal)).
-2. Content stage: redesign the Estomaterapia module list + server guard (per-module permissions), and remove/rewrite the legacy psi screens
-   (Atendimento psicológico, Prescrição de cuidados, Prontuários) whose write/AI controls are now hidden and blocked.
-2. Stage 5d: OSTOMIA module (classification OT) — mapped in CLASSIFICACAO_DO_MODULO, no module yet. Content only from a cited source; otherwise
-   TODO(conteudo). Stage 5e: itemised instruments (ICIQ, Wexner, PUSH, RESVECH, Braden…) — licensing first.
-3. Stage 5f: AI suggestions for diagnoses (origem IA_ACEITA / IA_EDITADA already modelled, not writable yet).
-4. Automatic trigger: evaluation-appointment charge on the first consultation (CobrancasService.criarConsultaAvaliacao is ready).
-5. Stage 6: laudo-medico (decide Gemini vs PSI Anthropic AI infra). Server-side recompute of delivery totals is still open.
+a) **Stage 5d — Ostomias (OT).** Requires alignment with Erico BEFORE any code. Do not start without his go-ahead. (Mapped in
+   CLASSIFICACAO_DO_MODULO, no module yet; content only from a cited source, otherwise TODO(conteudo).)
+b) **Stage R2 — reliability, after 5d:**
+   - real attachment integrity: hash computed on the server, no replacement of the stored object, attachment manifest inside the
+     consultation seal;
+   - protected draft with automatic server-side saving;
+   - post-signature pending center (charge, lesion outcome, audit);
+   - consultation completeness policy (clinical decision by Erico);
+   - return plan once written in the new system;
+   - consent by purpose and version.
+c) **Stage 5e (scale engine + external score) and 5f (AI)** depend on the structured compendium package from Erico's other project: Markdown per
+   chapter, JSON manifest with a verification block and sha256, index of the 17 instruments WITHOUT item text, `regras-ia.json`. Do not start
+   without it. (5f: origem IA_ACEITA / IA_EDITADA already modelled, not writable yet.)
+d) **Stage 6 (nursing report)** and the **content stage**: TODO(conteudo)/TODO(legal) (incl. the 5c image-consent term text), removal of the
+   legacy psi screens behind `apps/web/src/lib/recursos-legado.ts`, new Estomaterapia permission-module list with a server-side guard.
+
+Dropped from the previous list: automatic evaluation-appointment charge (`criarConsultaAvaliacao` no longer exists since #29); server-side
+delivery total recompute (done in R1); "laudo-medico — Gemini vs Anthropic" (replaced by stage 6, nursing report).
+
+## Pending decisions before cutover (BLOCKING)
+1. Signature to operate paperless — Res. Cofen 754/2024, art. 2º: ICP-Brasil, a printing policy, or a legal opinion.
+2. Anvisa SaMD assessment (RDC 657/2022) for photo measurement and AI suggestions.
+3. Incident procedure within 3 business days (Res. CD/ANPD 15/2024).
+4. Minimum retention of 20 years (Lei 13.787/2018, art. 6º).
+5. Hostinger data processing agreement.
+
+## Phase 4 checklist (target: VPS + Coolify)
+- **Keys:** PATIENT_DATA_ENCRYPTION_KEY, PATIENT_DATA_HASH_KEY and PRONTUARIO_SIGNATURE_SECRET are REUSED from the real service — never
+  generated, never rotated (rotating breaks encrypted data / CPF search / signatures). Configured as variables/secrets in Coolify.
+- **New PSI env vars** missing from the real service: IA_USO_ENCRYPTION_KEY, ANTHROPIC_*, REMINDER_SCHEDULER_* (also in Coolify).
+- **Indexes:** create BY HAND on the VPS MongoDB every index listed in "INDEXES TO CREATE BY HAND" below, and check EVERY unique index against
+  the schema. A change of index options never reaches the database by itself — it already happened in `pacientes` and captação.
+- **Scripts:** `scripts/rotate-secrets-worker.mjs` contains TypeScript syntax and does not run. `scripts/init-gcp-secrets.mjs` is GCP-specific —
+  OBSOLETE for the VPS target. The GCP infra docs (GCP-SECRETS-KMS-SETUP, QUICK-START-SECRETS, PRODUCTION-CHECKLIST) are superseded as a
+  target; only their "reuse the three keys" rule still applies.
+- Migrations written but NOT executed (migrar-etapa2-classificacao.mjs, seed-sondas-cure-dextra.mjs): run only in the Phase 3 rehearsal on a
+  copy, never on production.
+- Backup with a tested, recorded restore; hardening done; blocking decisions above closed.
+
+## Known flaky tests
+Time-window dependent; they pass in isolation: S3 document URL read, reminder scheduler, GlobalThrottlerGuard.
 
 ## Pending items / risks
-- Migrations written but NOT executed: migrar-etapa2-classificacao.mjs (classificacoes=['IU'] for all; all current patients are IU-only, confirmed) and seed-sondas-cure-dextra.mjs. Run only in the Phase 3 rehearsal on a copy, never on production.
-- At cutover the new service MUST reuse the SAME keys as the current one (PATIENT_DATA_ENCRYPTION_KEY, PATIENT_DATA_HASH_KEY, PRONTUARIO_SIGNATURE_SECRET) via Secret Manager — rotating them breaks encrypted data / CPF search / signatures.
-- New PSI env vars missing from the real service (Phase 4): IA_USO_ENCRYPTION_KEY, ANTHROPIC_*, REMINDER_SCHEDULER_*.
 - Real DB: 5 active users (1 SUPER_ADMIN, 1 ENFERMEIRO, 3 ADMIN); 11 prontuarios, 0 signed; 20 patients with cpfHash. No role migration needed.
 - CPF unique index in PSI does not filter by ativo:true (old one did) — would block re-registering a deactivated patient. Review in Phase 3.
 - Catalog brand names/codes are kept (manufacturer-authorized exception). AI/recommendation layer must stay brand-neutral.
 - Old ci.yml lint is non-blocking (|| true); PSI CI runs blocking ESLint + npm audit. Consider making lint blocking later.
-- Some jest suites (lembretes-agendamento, documentos R2) flake under load locally — pass isolated; investigate machine performance.
-- Consulta de enfermagem: "assina primeiro, cobra depois" (no Mongo transaction — no repository takes a session and local Mongo is standalone). A failed charge leaves the consultation ASSINADA with cobranca.status=PENDENTE_GERACAO; POST /consultas/:id/cobranca regenerates it idempotently (unique partial index on cobrancas_paciente.consultaId). Indexes are created by autoIndex only in development: create them manually in production (cobrancas_paciente {consultaId} unique partial; consultas_enfermagem_adendos {consultaId, numero} unique).
-- INDEXES TO CREATE BY HAND IN ATLAS AT CUTOVER (autoIndex is development-only):
+- Consulta de enfermagem: "assina primeiro, cobra depois" (no Mongo transaction — no repository takes a session and local Mongo is standalone). A failed charge leaves the consultation ASSINADA with cobranca.status=PENDENTE_GERACAO; POST /consultas/:id/cobranca regenerates it idempotently (unique partial index on cobrancas_paciente.consultaId).
+- INDEXES TO CREATE BY HAND IN THE VPS MONGODB AT CUTOVER (autoIndex is development-only):
   - cobrancas_paciente: { consultaId: 1 } unique, partialFilterExpression { consultaId: { $type: 'string' } } (5a); plus { clinicaId: 1, pacienteId: 1, vencimento: -1 }, { clinicaId: 1, vencimento: 1 }, { clinicaId: 1, pagaEm: 1 } (4b).
   - financeiro_config: { clinicaId: 1 } unique (4b).
   - consultas_enfermagem: { clinicaId: 1, pacienteId: 1, criadoEm: -1 }, { clinicaId: 1, 'cobranca.status': 1 } (5a).
@@ -100,7 +150,7 @@ Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux
    "Testes psicológicos" patient section and its client removed from the web. Prontuário writes and `ia-clinica`: see owner decision (B).
 5. **Dangerous docs fixed.** PRODUCTION-CHECKLIST, GCP-SECRETS-KMS-SETUP, QUICK-START-SECRETS, INVENTARIO-SEGREDOS, PENDENCIAS (#12) and README
    now say: PATIENT_DATA_ENCRYPTION_KEY, PATIENT_DATA_HASH_KEY and PRONTUARIO_SIGNATURE_SECRET of the real Nuvita service are REUSED at cutover
-   (copied via Secret Manager), never generated again or rotated; psi-only content is marked [específico do psi]. A jest doc guard
+   (copied via Secret Manager at the time; the target is now Coolify — see INFRASTRUCTURE DECISION), never generated again or rotated; psi-only content is marked [específico do psi]. A jest doc guard
    (`docs-segredos-migracao.spec.ts`) keeps the instruction from coming back. Scripts: see owner decision (C).
 6. **Delivery total recomputed server-side**: sum of quantity × unit price; item or delivery total divergent -> 400, nothing stored; the stored
    total is the recomputed one (the web already computed it the same way).
@@ -112,7 +162,7 @@ Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux
 8. **Captação**: E11000 message chosen by the violated index (`keyPattern`/`keyValue`/"index: name"); unknown index -> generic message, never
    "CPF". `CreateCaptacaoDto.cpf` now checks the check digits and rejects repeated sequences (patient registration already did). CPF
    placeholder: "Deixe em branco se não souber".
-- **No new index** in R1 (the `versao` field needs none). The Atlas index list above is unchanged.
+- **No new index** in R1 (the `versao` field needs none). The index list above is unchanged.
 
 ### R1 — owner decisions (applied in the same PR #32)
 - **(A) Per-module permissions: permissões por módulo desativadas até a etapa de conteúdo redesenhar a lista de módulos da Estomaterapia e
@@ -133,5 +183,6 @@ Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux
   `scripts/lib/segredos-reaproveitados.mjs` if the list or any argument (e.g. `--incluir=PATIENT_DATA_HASH_KEY`) includes them.
   `scripts-segredos-migracao.spec.ts` is the guard (it also runs the generator with a forbidden flag and checks it exits 1 writing nothing).
   Known, not changed: `rotate-secrets-worker.mjs` contains TypeScript syntax (`interface`) in an `.mjs`, so Node cannot run it as is;
-  `scripts/init-gcp-secrets.mjs` still prompts for the three secrets (interactive; the docs say to paste the real values).
+  `scripts/init-gcp-secrets.mjs` still prompts for the three secrets (interactive; the docs say to paste the real values) — OBSOLETE for
+  the VPS target (see Phase 4 checklist).
 - **E2E**: the CI run of PR #32 passed (Web — E2E (Playwright)).

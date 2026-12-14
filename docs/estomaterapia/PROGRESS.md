@@ -105,6 +105,15 @@ delivery total recompute (done in R1); "laudo-medico — Gemini vs Anthropic" (r
 Time-window dependent; they pass in isolation: S3 document URL read, reminder scheduler, GlobalThrottlerGuard.
 
 ## Pending items / risks
+- **SECURITY EXCEPTION (dated) — GHSA-qmhq-mh7j-xr7c (critical, `mongodb` driver SRV validation).** Only `mongodb+srv://` connections are affected;
+  `mongodb://` with a host list is not. Official fix = driver 7.8.0 (major), which no mongoose 8.x carries (8.24.x pins `~6.20.0`), so it waits for the
+  mongoose 9 migration. Mitigation in this repo: (1) the API refuses to boot when `MONGODB_URI` starts with `mongodb+srv://` and the driver the mongoose
+  actually loads is < 7.8.0 (message never includes the URI; `config-validation.ts` + `config.service.ts`); (2) CI runs `scripts/audit-critico.mjs`, which
+  fails on ANY critical except the ids in `security/audit-excecoes.json`. This exception: decided by Erico on 2026-12-14, **valid until 2027-03-31**;
+  after that date the CI fails again (renew with a new decision or fix the dependency).
+- **TASK (prerequisite for the cutover): migrate to mongoose 9 (driver 7.8.0+), tested against a REAL MongoDB.** Removes the exception and the SRV block.
+- **Owner pending (outside this PR):** production (`producao/2026-10-21`) and nuvita-psi run on Atlas. If their `MONGODB_URI` is `mongodb+srv://`, the immediate
+  mitigation is to switch to Atlas's standard connection string (`mongodb://` with the host list). The new boot check would block a `+srv` URI on this branch's code.
 - Real DB: 5 active users (1 SUPER_ADMIN, 1 ENFERMEIRO, 3 ADMIN); 11 prontuarios, 0 signed; 20 patients with cpfHash. No role migration needed.
 - CPF unique index in PSI does not filter by ativo:true (old one did) — would block re-registering a deactivated patient. Review in Phase 3.
 - Catalog brand names/codes are kept (manufacturer-authorized exception). AI/recommendation layer must stay brand-neutral.

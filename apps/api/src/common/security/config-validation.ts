@@ -119,3 +119,28 @@ export function validarForcaDosSegredos(config: AppConfig): ResultadoValidacao {
 
   return { erros: problemas, avisos };
 }
+
+/**
+ * GHSA-qmhq-mh7j-xr7c: o driver `mongodb` < 7.8.0 valida mal o registro SRV e pode redirecionar o tráfego do banco para fora do
+ * domínio esperado. Só afeta `mongodb+srv://`; `mongodb://` com lista de hosts não é afetado. A correção oficial é o driver
+ * 7.8.0 (major), que fica para a migração ao mongoose 9 — até lá a API se recusa a subir com SRV sobre driver vulnerável.
+ * A mensagem nunca inclui a URI (carrega usuário e senha).
+ */
+export const DRIVER_MONGODB_CORRIGIDO = '7.8.0';
+export const MSG_SRV_DRIVER_VULNERAVEL =
+  'Conexão mongodb+srv:// bloqueada: driver vulnerável a GHSA-qmhq-mh7j-xr7c. ' +
+  'Use a string de conexão padrão (mongodb:// com lista de hosts) ou atualize o driver para 7.8.0+.';
+
+/** Compara só major.minor.patch (ignora sufixos como -dev); versão ilegível conta como vulnerável (fail-closed). */
+export function driverMongodbCorrigido(versao: string | undefined): boolean {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(versao ?? '');
+  if (!m) return false;
+  const [maj, min] = [Number(m[1]), Number(m[2])];
+  const [alvoMaj, alvoMin] = DRIVER_MONGODB_CORRIGIDO.split('.').map(Number);
+  return maj > alvoMaj || (maj === alvoMaj && min >= alvoMin);
+}
+
+export function validarConexaoMongo(uri: string | undefined, versaoDriver: string | undefined): string[] {
+  const srv = /^\s*mongodb\+srv:\/\//i.test(uri ?? '');
+  return srv && !driverMongodbCorrigido(versaoDriver) ? [MSG_SRV_DRIVER_VULNERAVEL] : [];
+}

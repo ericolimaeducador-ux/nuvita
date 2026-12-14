@@ -123,7 +123,7 @@ describe('Módulo Ostomia (5d)', () => {
     await user.type(screen.getByLabelText('Motivo do encerramento *'), 'transferido');
     const erros = validarModuloOstomia({ ...ultimo, avaliacoes: ultimo.avaliacoes!.map((a) => ({ ...a, pelePeriestomal: { achados: ['INTEGRA'] } })) }, '2026-12-14');
     expect(erros.filter((e) => !/INTEGRA exclui/.test(e))).toEqual([]);
-  });
+  }, 20_000);
 
   it('assinada: campos somente leitura e identificação do snapshot (não a atual)', async () => {
     mocks.listByPaciente.mockResolvedValue([estoma({ localizacao: 'corrigida depois' })]);

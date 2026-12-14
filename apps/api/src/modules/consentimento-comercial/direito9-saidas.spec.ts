@@ -59,8 +59,8 @@ describe('Direito 9 — mapa de caminhos de saída de dado de paciente', () => {
     expect(Object.values(SAIDAS).filter((s) => s.setorComercialEstomia)).toEqual([]);
   });
 
-  it('nenhum módulo de entregas/produtos faz chamada de rede (catálogo e entregas são internos)', () => {
-    const rede = achados.filter((f) => /^modules\/(entregas|produtos|checklist-documentos|followup|captacao)\//.test(f));
+  it('nenhum módulo interno (entregas, produtos, analytics…) faz chamada de rede: catálogo, entregas e analytics são internos', () => {
+    const rede = achados.filter((f) => /^modules\/(entregas|produtos|checklist-documentos|followup|captacao|analytics)\//.test(f));
     expect(rede).toEqual([]);
   });
 });

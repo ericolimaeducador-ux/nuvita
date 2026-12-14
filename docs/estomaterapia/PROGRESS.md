@@ -45,7 +45,7 @@ All PRs below are MERGED into `estomaterapia/integracao` (except #26, which went
 | #29 | 4b — charge type `consulta_enfermagem` | Manual "consulta de avaliação" charge REMOVED (double-charge risk); setting renamed to `valorConsultaCentavos` (default `VALOR_CONSULTA_PADRAO_CENTAVOS` = 22000). |
 | #30 | 5b — IU + anal incontinence | Assessment modules + consultation attachments (docs/etapas/ETAPA-5B-IU-ANAL.md). |
 | #31 | 5c — feridas | Lesion registry (`lesoes`), FERIDA module (FA), ABI, image consent (`consentimentos_imagem`), photo measurement (geometry only, zero AI), read-only lesion history, outcome re-apply route (docs/etapas/ETAPA-5C-FERIDAS.md). |
-| 5d | 5d — ostomias + Right 9 | PR open, awaiting review. Stoma registry (`estomas`), pre-operative marking (`demarcacoes_estoma`), OSTOMIA module (OT), per-patient commercial-sharing consent + single guard `assertPodeCompartilharComercial`, analytics masks OT patients (docs/etapas/ETAPA-5D-OSTOMIAS.md). |
+| 5d | 5d — ostomias + Right 9 | PR open, awaiting review. Stoma registry (`estomas`), pre-operative marking (`demarcacoes_estoma`), OSTOMIA module (OT), per-patient commercial-sharing consent + single guard `assertPodeCompartilharComercial`, internal analytics keeps OT patients identified (Erico's decision; Right 9 = external output only) (docs/etapas/ETAPA-5D-OSTOMIAS.md). |
 | #32 | R1 — reliability | External-review fixes + owner decisions A/B/C — see "Stage R1" below. |
 
 - CLASSIFICATION MEANING (corrected in 5b, confirmed by Erico): IU = incontinência urinária E anal; FA = feridas; OT = ostomias.
@@ -147,7 +147,7 @@ Time-window dependent; they pass in isolation: S3 document URL read, reminder sc
   docs/etapas/ETAPA-5D-OSTOMIAS.md and frozen by `direito9-saidas.spec.ts`). `assertPodeCompartilharComercial(clinicaId, pacienteId, opts?)` must be
   called by ANY future path that could reach that sector. TODO(legal): consent term text and LGPD legal basis; TODO(legal): nurse competence for
   pre-operative marking in Brazil (fixed notice on screen).
-- Stage 5d: analytics `cobrancas-psicologia` and `perda-seguimento` hide id/name of OT patients (`pacienteOculto`), which reduces their usefulness for OT.
+- Stage 5d (owner decision 2026-12-14): internal analytics shows OT patients identified like any patient; Right 9 applies only to external output via `assertPodeCompartilharComercial`.
 - Known: `npm audit --omit=dev --audit-level=critical` reports 1 critical (`mongodb` driver SRV validation, GHSA-qmhq-mh7j-xr7c, range >=3.3.3 <7.8.0)
   inherited from the base; stage 5d changed no dependency. Needs its own PR (driver bump).
 - Stage 5c: the measurement tool draws on an SVG layer over the photo (not a <canvas>): same interactions, native image coordinates, testable.

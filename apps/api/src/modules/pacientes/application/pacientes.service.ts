@@ -478,14 +478,6 @@ export class PacientesService {
     return p ? p.classificacoes ?? [] : null;
   }
 
-  /** Classificações de vários pacientes da clínica de uma vez (id sem paciente na clínica fica de fora do mapa). */
-  async classificacoesPorIds(clinicaId: string, pacienteIds: string[]): Promise<Map<string, ClassificacaoArea[]>> {
-    const unicos = [...new Set(pacienteIds.filter(Boolean))];
-    if (unicos.length === 0) return new Map();
-    const pacientes = await this.pacientes.findManyByIds(clinicaId, unicos);
-    return new Map(pacientes.map((p) => [p.id, p.classificacoes ?? []]));
-  }
-
   async estaNoFluxoClinico(clinicaId: string, pacienteId: string): Promise<boolean> {
     try {
       const atual = await this.pacientes.findById(clinicaId, pacienteId);

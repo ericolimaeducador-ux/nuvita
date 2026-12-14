@@ -57,8 +57,11 @@ the same group) without express consent.
   Fail-closed (unknown patient, other clinic, read error → refused); a patient without the OT classification is not reached by the rule; when a
   recipient is given it must be the authorised one. Refusals are audited (`COMPARTILHAMENTO_COMERCIAL_RECUSADO`, ids and reason only). The
   `clinicaId` parameter was added to the specified signature so the lookup stays tenant-scoped.
-- Reports/analytics: aggregates only. The two reports that listed patients (`cobrancas-psicologia`, `perda-seguimento`) now return
-  `pacienteOculto: true` instead of id/name for OT patients (`analytics.service.ts`).
+- **Internal analytics (owner decision, Erico, 2026-12-14):** the clinic's internal analytics shows OT patients identified like any other
+  patient, to the roles that already access analytics (`cobrancas-psicologia`, `perda-seguimento` unchanged). Right 9 applies ONLY to external
+  output (manufacturer/distributor/supplier), gated by `assertPodeCompartilharComercial`, not by masking in internal screens.
+  An earlier iteration of this PR masked OT patients there (`pacienteOculto`); that was removed. `analytics-paciente-ot.spec.ts` locks the decision
+  and `direito9-saidas.spec.ts` asserts the analytics module makes no outbound call.
 - `TODO(legal)`: text of the consent term and the LGPD legal basis (art. 7/11) — no provisional text was invented.
 
 ### Mapping of every current outbound path of patient data (done BEFORE coding)
@@ -75,7 +78,7 @@ exists for any future path. `direito9-saidas.spec.ts` freezes this map: a new fi
 | 6 | LGPD export | `pacientes/application/pacientes.service.ts:583` | JSON returned to the authenticated requester (not a third party) | No |
 | 7 | Browser-side | `PacienteDetailPage.tsx:410`, `DocumentosPage.tsx:45` (open signed URL), `TelemedicinaPage.tsx:144` (room link), `contatoSuporte.ts:5` (support WhatsApp link, no patient data) | the user's own browser | No |
 
-The product catalog and deliveries (`produtos`, `entregas`) are internal records; they make no network call. Brand names in the catalog are
+Internal analytics is not an outbound path (no network call; verified by the map test). The product catalog and deliveries (`produtos`, `entregas`) are internal records; they make no network call. Brand names in the catalog are
 a manufacturer-authorised exception (see PROGRESS.md) and carry no patient data out.
 
 ## Audit events (ids, types and counts only — never clinical text)

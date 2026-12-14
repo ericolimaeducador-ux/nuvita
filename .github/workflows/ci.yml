@@ -49,7 +49,10 @@ jobs:
       # treina todo mundo a ignorar o gate. Apertar para `high` junto com a
       # migração — ver infra/PRODUCTION-BACKEND.md, seção 9.
       - name: Auditoria de dependências de produção
-        run: npm audit --omit=dev --audit-level=critical
+        # Script versionado: falha em qualquer crítico, exceto os GHSA de security/audit-excecoes.json ainda dentro da validade.
+        run: |
+          node --test scripts/audit-critico.test.mjs
+          node scripts/audit-critico.mjs
 
   web:
     name: Web — Type-check & Build

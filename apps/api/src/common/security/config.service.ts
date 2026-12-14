@@ -10,7 +10,9 @@
  */
 
 import { Injectable, Logger } from '@nestjs/common';
-import { validarForcaDosSegredos } from './config-validation';
+import { createRequire } from 'module';
+import { dirname } from 'path';
+import { validarConexaoMongo, validarForcaDosSegredos } from './config-validation';
 import { GoogleSecretsService } from './google-secrets.service';
 
 export type ConfigSource = 'gcp' | 'env';
@@ -126,6 +128,17 @@ export interface AppConfig {
   logLevel: 'debug' | 'info' | 'warn' | 'error';
 }
 
+/** Versão do driver `mongodb` que o mongoose EFETIVAMENTE carrega (resolvida a partir do mongoose, não do package.json raiz). */
+export function versaoDriverMongodb(): string | undefined {
+  try {
+    const req = createRequire(__filename);
+    const aPartirDoMongoose = req.resolve('mongodb/package.json', { paths: [dirname(req.resolve('mongoose'))] });
+    return (req(aPartirDoMongoose) as { version?: string }).version;
+  } catch {
+    return undefined; // ilegível = tratado como vulnerável (fail-closed)
+  }
+}
+
 @Injectable()
 export class AppConfigService {
   private readonly logger = new Logger(AppConfigService.name);
@@ -157,6 +170,10 @@ export class AppConfigService {
    * o CONFIG_SOURCE decide de onde vem o segredo, não se ele é forte.
    */
   private validate(config: AppConfig): void {
+    // Trava de SRV com driver vulnerável (GHSA-qmhq-mh7j-xr7c): vale em qualquer NODE_ENV e nunca loga a URI.
+    const falhaConexao = validarConexaoMongo(config.mongodbUri, versaoDriverMongodb());
+    if (falhaConexao.length > 0) throw new Error(falhaConexao[0]);
+
     const { erros, avisos } = validarForcaDosSegredos(config);
 
     for (const aviso of avisos) {

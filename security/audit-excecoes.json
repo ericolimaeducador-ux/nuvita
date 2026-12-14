@@ -1,0 +1,12 @@
+{
+  "_comentario": "Exceções ao gate de vulnerabilidades CRÍTICAS (npm audit --omit=dev). Cada uma tem validade; vencida, o CI volta a falhar. Só o Erico decide incluir ou renovar.",
+  "excecoes": [
+    {
+      "id": "GHSA-qmhq-mh7j-xr7c",
+      "motivo": "mitigado pela trava de mongodb+srv; correção exige mongoose 9",
+      "decididoPor": "Erico",
+      "data": "2026-12-14",
+      "validade": "2027-03-31"
+    }
+  ]
+}

@@ -10,6 +10,8 @@
     "api:dev": "npm run start:dev --workspace=apps/api",
     "api:build": "npm run build --workspace=apps/api",
     "api:start": "npm run start --workspace=apps/api",
+    "audit:critico": "node scripts/audit-critico.mjs",
+    "test:audit": "node --test scripts/audit-critico.test.mjs",
     "check:cloudrun-env": "node scripts/check-cloudrun-env.mjs",
     "gcp:init-secrets": "node scripts/init-gcp-secrets.mjs",
     "gcp:rotate-secrets": "node scripts/rotate-secrets-worker.mjs"

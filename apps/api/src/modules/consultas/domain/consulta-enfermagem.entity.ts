@@ -118,11 +118,36 @@ export interface IdentificacaoLesaoRegistrada {
   versaoCadastro: number;
 }
 
+/** Situação da aplicação do desfecho do módulo OSTOMIA nos estomas (gravada na assinatura). */
+export enum StatusDesfechoEstomas {
+  APLICADO = 'APLICADO',
+  /** A consulta foi assinada mas a gravação do status de algum estoma falhou: reaplicar depois. */
+  PENDENTE_APLICACAO = 'PENDENTE_APLICACAO',
+}
+
+/**
+ * Cópia da identificação do estoma USADA neste atendimento, gravada na assinatura (e coberta pelo selo de integridade).
+ * O estoma pode ser corrigido depois; a consulta assinada mostra o que foi registrado e, se diferente, o atual.
+ */
+export interface IdentificacaoEstomaRegistrada {
+  estomaId: string;
+  numero: number;
+  tipo: string;
+  tipoOutra?: string;
+  permanencia: string;
+  construcao: string;
+  construcaoOutra?: string;
+  dataCirurgia?: string;
+  localizacao: string;
+  /** Versão do cadastro do estoma no momento da assinatura. */
+  versaoCadastro: number;
+}
+
 /** Resultado da verificação do selo de integridade (HMAC) de uma consulta assinada. NÃO é assinatura digital/ICP-Brasil. */
 export type IntegridadeConsulta = 'VALIDA' | 'FALHA';
 
 /** O que ficou pendente DEPOIS de a assinatura já estar gravada (nunca vira erro na resposta). */
-export type PendenciaAssinatura = 'AUDITORIA' | 'COBRANCA' | 'DESFECHO_LESOES';
+export type PendenciaAssinatura = 'AUDITORIA' | 'COBRANCA' | 'DESFECHO_LESOES' | 'DESFECHO_ESTOMAS';
 
 export interface ConsultaEnfermagem {
   id: string;
@@ -144,6 +169,10 @@ export interface ConsultaEnfermagem {
   desfechoLesoesStatus?: StatusDesfechoLesoes;
   /** Identificação das lesões avaliadas, como estava na assinatura (módulo FERIDA). */
   identificacoesLesoes?: IdentificacaoLesaoRegistrada[];
+  /** Só existe quando o módulo OSTOMIA tem desfecho que fecha estoma (REVERTIDO/ENCERRADO). */
+  desfechoEstomasStatus?: StatusDesfechoEstomas;
+  /** Identificação dos estomas avaliados, como estava na assinatura (módulo OSTOMIA). */
+  identificacoesEstomas?: IdentificacaoEstomaRegistrada[];
   /** O evento de auditoria da assinatura não foi gravado; é regravado na próxima leitura. */
   auditoriaAssinaturaPendente?: boolean;
   criadoEm: Date;

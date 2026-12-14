@@ -6,3 +6,7 @@ export * from './modulos-avaliacao';
 export * from './geometria-ferida';
 export * from './lesao';
 export * from './modulo-ferida';
+export * from './estoma';
+export * from './modulo-ostomia';
+export * from './demarcacao';
+export * from './direito9';

@@ -3,6 +3,7 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { AuthTokenPayload, Papel } from '../../../../../../packages/shared/src/auth';
 import { resolveTenantClinicaId } from '../../../common/tenancy/resolve-clinica-id';
 import { Connection } from 'mongoose';
+import { ClassificacaoArea } from '../../../../../../packages/shared/src/paciente';
 import { PacientesService } from '../../pacientes/application/pacientes.service';
 import {
   ANALYTICS_COLLECTION_AGENDAMENTOS,
@@ -106,12 +107,15 @@ export class AnalyticsService {
 
     const pacienteIds = lancamentos.map((l) => l.pacienteId).filter((id): id is string => !!id);
     const nomes = await this.pacientesService.resumoPorIds(clinicaId, pacienteIds);
+    const ostomizados = await this.pacientesOstomizados(clinicaId, pacienteIds);
 
     const montar = (lista: typeof lancamentos) =>
       lista.map((l) => ({
         id: l._id.toString(),
-        pacienteId: l.pacienteId,
-        pacienteNome: l.pacienteId ? nomes.get(l.pacienteId)?.nome : undefined,
+        // Direito 9: paciente OT nunca e identificado em relatorio gerencial (so o agregado).
+        ...(l.pacienteId && ostomizados.has(l.pacienteId)
+          ? { pacienteOculto: true }
+          : { pacienteId: l.pacienteId, pacienteNome: l.pacienteId ? nomes.get(l.pacienteId)?.nome : undefined }),
         valor: l.valor,
         vencimento: l.vencimento,
         ciclo: l.ciclo,
@@ -158,11 +162,14 @@ export class AnalyticsService {
 
     const pacienteIds = emRisco.map((p) => p._id).filter((id): id is string => !!id);
     const nomes = await this.pacientesService.resumoPorIds(clinicaId, pacienteIds);
+    const ostomizados = await this.pacientesOstomizados(clinicaId, pacienteIds);
 
     return emRisco
       .map((p) => ({
-        pacienteId: p._id,
-        pacienteNome: p._id ? nomes.get(p._id)?.nome : undefined,
+        // Direito 9: paciente OT nunca e identificado em relatorio gerencial (so os numeros).
+        ...(p._id && ostomizados.has(p._id)
+          ? { pacienteOculto: true }
+          : { pacienteId: p._id, pacienteNome: p._id ? nomes.get(p._id)?.nome : undefined }),
         totalAgendamentos: p.total,
         faltas: p.faltas,
         ultimaSessaoConcluidaEm: p.ultimaConcluida,
@@ -297,6 +304,15 @@ export class AnalyticsService {
       porTipo,
       taxaEntrega: taxa ? Math.round((taxa.enviados / taxa.total) * 100) : 0,
     };
+  }
+
+  /**
+   * DIREITO 9 (Carta de Direitos da Pessoa Ostomizada): relatorios gerenciais so mostram AGREGADOS de paciente com
+   * classificacao OT, sem id e sem nome. Ids que nao existem na clinica nao entram.
+   */
+  private async pacientesOstomizados(clinicaId: string, pacienteIds: string[]): Promise<Set<string>> {
+    const classificacoes = await this.pacientesService.classificacoesPorIds(clinicaId, pacienteIds);
+    return new Set([...classificacoes].filter(([, c]) => c.includes(ClassificacaoArea.OT)).map(([id]) => id));
   }
 
   /** Pacientes ativos por representante (quem indicou). */

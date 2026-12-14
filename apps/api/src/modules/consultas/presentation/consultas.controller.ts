@@ -85,6 +85,17 @@ export class ConsultasController {
     return this.service.aplicarDesfechoLesoes(id, clinicaId, this.contexto(request, user));
   }
 
+  // Reaplica o desfecho do módulo Ostomia nos estomas (consulta assinada com PENDENTE_APLICACAO). Idempotente.
+  @Post(':id/estomas/aplicar-desfecho')
+  aplicarDesfechoEstomas(
+    @Param('id') id: string,
+    @Query('clinicaId') clinicaId: string | undefined,
+    @CurrentUser() user: AuthTokenPayload,
+    @Req() request: Request,
+  ) {
+    return this.service.aplicarDesfechoEstomas(id, clinicaId, this.contexto(request, user));
+  }
+
   @Post(':id/adendos')
   criarAdendo(
     @Param('id') id: string,

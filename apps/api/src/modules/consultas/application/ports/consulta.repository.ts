@@ -4,13 +4,15 @@ import {
   AssinaturaConsulta,
   CobrancaConsulta,
   ConsultaEnfermagem,
+  IdentificacaoEstomaRegistrada,
   IdentificacaoLesaoRegistrada,
+  StatusDesfechoEstomas,
   StatusDesfechoLesoes,
 } from '../../domain/consulta-enfermagem.entity';
 
 export type NovaConsulta = Omit<
   ConsultaEnfermagem,
-  'id' | 'criadoEm' | 'atualizadoEm' | 'assinatura' | 'cobranca' | 'desfechoLesoesStatus' | 'versao' | 'identificacoesLesoes' | 'auditoriaAssinaturaPendente'
+  'id' | 'criadoEm' | 'atualizadoEm' | 'assinatura' | 'cobranca' | 'desfechoLesoesStatus' | 'desfechoEstomasStatus' | 'versao' | 'identificacoesLesoes' | 'identificacoesEstomas' | 'auditoriaAssinaturaPendente'
 >;
 
 export type ConteudoConsulta = Partial<
@@ -38,6 +40,7 @@ export interface ConsultaRepository {
     assinatura: AssinaturaConsulta,
     cobranca: CobrancaConsulta,
     identificacoesLesoes?: IdentificacaoLesaoRegistrada[],
+    identificacoesEstomas?: IdentificacaoEstomaRegistrada[],
   ): Promise<ConsultaEnfermagem | null>;
   /** Marca/limpa a pendência de auditoria da assinatura (consulta assinada). */
   marcarAuditoriaAssinatura(clinicaId: string, id: string, pendente: boolean): Promise<void>;
@@ -45,6 +48,8 @@ export interface ConsultaRepository {
   atualizarCobranca(clinicaId: string, id: string, cobranca: CobrancaConsulta): Promise<ConsultaEnfermagem | null>;
   /** Pós-assinatura: situação da aplicação do desfecho nas lesões (o conteúdo clínico continua travado). */
   atualizarDesfechoLesoes(clinicaId: string, id: string, status: StatusDesfechoLesoes): Promise<ConsultaEnfermagem | null>;
+  /** Pós-assinatura: situação da aplicação do desfecho nos estomas (o conteúdo clínico continua travado). */
+  atualizarDesfechoEstomas(clinicaId: string, id: string, status: StatusDesfechoEstomas): Promise<ConsultaEnfermagem | null>;
   listAdendos(clinicaId: string, consultaId: string): Promise<AdendoConsulta[]>;
   ultimoNumeroAdendo(clinicaId: string, consultaId: string): Promise<number>;
   /** Insere com o número informado; o índice único (consultaId, numero) faz a corrida falhar com E11000. */

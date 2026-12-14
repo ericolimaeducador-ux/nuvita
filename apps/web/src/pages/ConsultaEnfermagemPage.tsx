@@ -206,6 +206,7 @@ export function ConsultaEnfermagemPage() {
       setAssinando(false);
       if (c.cobranca?.status === StatusCobrancaConsulta.PENDENTE_GERACAO) toast.error('Consulta assinada, mas a cobrança ficou pendente', 'Use "Gerar cobrança".');
       else if (c.desfechoLesoesStatus === 'PENDENTE_APLICACAO') toast.error('Consulta assinada, mas o desfecho não foi aplicado nas lesões', 'Use "Aplicar desfecho nas lesões".');
+      else if (c.desfechoEstomasStatus === 'PENDENTE_APLICACAO') toast.error('Consulta assinada, mas o desfecho não foi aplicado nos estomas', 'Use "Aplicar desfecho nos estomas".');
       else if (c.pendencias?.includes('AUDITORIA')) toast.success('Consulta assinada.', 'O registro de auditoria será concluído automaticamente.');
       else toast.success('Consulta assinada.');
       revalidar();
@@ -230,6 +231,22 @@ export function ConsultaEnfermagemPage() {
       revalidar();
       void qc.invalidateQueries({ queryKey: ['lesoes', pacienteId] });
       void qc.invalidateQueries({ queryKey: ['lesoes-historico', pacienteId] });
+    },
+    onError: (e) => toast.error('Erro ao aplicar o desfecho', apiErrorMessage(e)),
+  });
+  const desfechoEstomasMut = useMutation({
+    mutationFn: () => consultasApi.aplicarDesfechoEstomas(consultaId),
+    onSuccess: (r) => {
+      if (r.conflitos.length > 0) {
+        toast.error(`${r.conflitos.length} estoma(s) já tinham sido fechados por outra consulta`, 'O desfecho desta consulta não foi aplicado neles.');
+      } else if (r.desfechoEstomasStatus === 'PENDENTE_APLICACAO') {
+        toast.error('O desfecho ainda não pôde ser aplicado', 'Tente novamente.');
+      } else {
+        toast.success('Desfecho aplicado nos estomas.');
+      }
+      revalidar();
+      void qc.invalidateQueries({ queryKey: ['estomas', pacienteId] });
+      void qc.invalidateQueries({ queryKey: ['estomas-historico', pacienteId] });
     },
     onError: (e) => toast.error('Erro ao aplicar o desfecho', apiErrorMessage(e)),
   });
@@ -314,6 +331,16 @@ export function ConsultaEnfermagemPage() {
         </div>
       )}
 
+      {assinada && consulta.desfechoEstomasStatus === 'PENDENTE_APLICACAO' && (
+        <div role="alert" className="flex items-center gap-3 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">A consulta foi assinada, mas o desfecho do módulo Ostomia ainda não foi aplicado nos estomas.</span>
+          <Button size="sm" onClick={() => desfechoEstomasMut.mutate()} disabled={desfechoEstomasMut.isPending}>
+            {desfechoEstomasMut.isPending ? 'Aplicando…' : 'Aplicar desfecho nos estomas'}
+          </Button>
+        </div>
+      )}
+
       {/* Stepper das 5 etapas */}
       <nav aria-label="Etapas da consulta" className="flex flex-wrap gap-2">
         {ETAPAS.map((nome, i) => (
@@ -332,6 +359,7 @@ export function ConsultaEnfermagemPage() {
               consultaId={consultaId}
               pacienteId={pacienteId}
               identificacoesLesoes={assinada ? consulta.identificacoesLesoes : undefined}
+              identificacoesEstomas={assinada ? consulta.identificacoesEstomas : undefined}
               modulos={form.modulos}
               editavel={editavel}
               classificacoes={(pacienteQ.data?.classificacoes ?? []) as string[]}

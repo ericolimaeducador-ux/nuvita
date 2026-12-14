@@ -1,4 +1,7 @@
-import type { AvaliacaoLesao, IdentificacaoLesao, PontoMedida, StatusLesao } from '@shared/consulta';
+import type {
+  AvaliacaoEstoma, AvaliacaoLesao, ConteudoDemarcacao, DivergenciaDemarcacao, DispositivoEstoma, IdentificacaoEstoma, IdentificacaoLesao,
+  MedidaEstoma, PontoMedida, StatusEstoma, StatusLesao,
+} from '@shared/consulta';
 // Enums e tipos espelhados da API NestJS (packages/shared + domain entities).
 
 export enum Papel {
@@ -1296,6 +1299,12 @@ export interface IdentificacaoLesaoRegistrada {
   versaoCadastro: number;
 }
 
+export interface IdentificacaoEstomaRegistrada extends IdentificacaoEstoma {
+  estomaId: string;
+  numero: number;
+  versaoCadastro: number;
+}
+
 export interface ConsultaEnfermagem {
   id: string;
   clinicaId: string;
@@ -1317,14 +1326,18 @@ export interface ConsultaEnfermagem {
   cobranca?: { incluidaEmPacote: boolean; valorCentavos?: number; status: StatusCobrancaConsulta; cobrancaId?: string };
   /** Feridas (5c): situação da aplicação do desfecho nas lesões (só quando algum desfecho fecha lesão). */
   desfechoLesoesStatus?: 'APLICADO' | 'PENDENTE_APLICACAO';
+  /** Ostomia (5d): situação da aplicação do desfecho nos estomas. */
+  desfechoEstomasStatus?: 'APLICADO' | 'PENDENTE_APLICACAO';
   /** R1: versão do rascunho (salvar e assinar exigem a versão lida; divergente -> 409). */
   versao: number;
   /** R1: selo de integridade (HMAC do servidor) recalculado na leitura de consulta assinada. NÃO é assinatura digital. */
   integridade?: 'VALIDA' | 'FALHA';
   /** R1: identificação das lesões avaliadas, como estava na assinatura. */
   identificacoesLesoes?: IdentificacaoLesaoRegistrada[];
+  /** 5d: identificação dos estomas avaliados, como estava na assinatura. */
+  identificacoesEstomas?: IdentificacaoEstomaRegistrada[];
   /** R1: só na resposta da assinatura — o que ficou pendente depois de a assinatura já estar gravada. */
-  pendencias?: Array<'AUDITORIA' | 'COBRANCA' | 'DESFECHO_LESOES'>;
+  pendencias?: Array<'AUDITORIA' | 'COBRANCA' | 'DESFECHO_LESOES' | 'DESFECHO_ESTOMAS'>;
   criadoEm: string;
   atualizadoEm: string;
 }
@@ -1389,4 +1402,62 @@ export interface ConsentimentoImagem {
 export interface HistoricoLesao {
   lesao: Lesao;
   avaliacoes: Array<{ consultaId: string; assinadaEm: string; enfermeiroId: string; avaliacao: AvaliacaoLesao; medidas: PontoMedida[] }>;
+}
+
+
+// ---------- Ostomia (etapa 5d) ----------
+export interface CorrecaoEstoma {
+  em: string;
+  por: string;
+  motivo: string;
+  anterior: IdentificacaoEstoma;
+}
+
+export interface Estoma extends IdentificacaoEstoma {
+  id: string;
+  pacienteId: string;
+  numero: number;
+  status: StatusEstoma;
+  motivoEncerramento?: string;
+  demarcacaoId?: string;
+  localFinal?: string;
+  divergeDaDemarcacao?: DivergenciaDemarcacao;
+  divergenciaDescricao?: string;
+  correcoes: CorrecaoEstoma[];
+  versao: number;
+  criadoPor: string;
+  criadoEm: string;
+}
+
+export interface HistoricoEstoma {
+  estoma: Estoma;
+  avaliacoes: Array<{ consultaId: string; assinadaEm: string; enfermeiroId: string; avaliacao: AvaliacaoEstoma }>;
+  medidas: Array<MedidaEstoma & { consultaId: string }>;
+  dispositivosEmUso: DispositivoEstoma[];
+  demarcacao?: { id: string; data: string; demarcado: string; localFinal?: string; divergeDaDemarcacao?: string; divergenciaDescricao?: string };
+}
+
+export interface Demarcacao {
+  id: string;
+  pacienteId: string;
+  realizadaPor: string;
+  status: 'RASCUNHO' | 'ASSINADA';
+  versao: number;
+  conteudo: ConteudoDemarcacao;
+  assinatura?: { enfermeiroId: string; coren: string; dataAssinatura: string; hash: string };
+  integridade?: 'VALIDA' | 'FALHA';
+  pendencias?: Array<'AUDITORIA'>;
+  adendos?: Array<{ id: string; numero: number; autorId: string; motivo: string; texto: string; criadoEm: string }>;
+  criadoEm: string;
+}
+
+export interface ConsentimentoComercial {
+  id: string;
+  pacienteId: string;
+  finalidade: 'COMPARTILHAMENTO_COMERCIAL_ESTOMIA';
+  obtidoEm: string;
+  registradoPor: string;
+  destinatario: string;
+  revogadoEm: string | null;
+  revogadoPor: string | null;
 }

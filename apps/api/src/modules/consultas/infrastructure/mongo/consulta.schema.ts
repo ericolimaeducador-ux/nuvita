@@ -53,6 +53,12 @@ export class ConsultaMongo {
   @Prop({ type: [MongooseSchema.Types.Mixed], default: undefined })
   identificacoesLesoes?: Record<string, unknown>[];
 
+  @Prop({ enum: ['APLICADO', 'PENDENTE_APLICACAO'] })
+  desfechoEstomasStatus?: string;
+
+  @Prop({ type: [MongooseSchema.Types.Mixed], default: undefined })
+  identificacoesEstomas?: Record<string, unknown>[];
+
   @Prop()
   auditoriaAssinaturaPendente?: boolean;
 

@@ -23,6 +23,7 @@ import {
   PadraoImplementacao,
   StatusCobrancaConsulta,
   StatusConsulta,
+  StatusDesfechoEstomas,
   StatusDesfechoLesoes,
 } from '../domain/consulta-enfermagem.entity';
 import { ModulosAvaliacaoRegistry } from '../domain/modulos-avaliacao.registry';
@@ -33,6 +34,11 @@ import {
   modulosDisponiveis,
   validarModuloIU,
   validarModuloIncontinenciaAnal,
+  AVISOS_OSTOMIA,
+  COMPLICACOES_ESTOMA,
+  textoDiasDesdeCirurgia,
+  validarModuloOstomia,
+  validarVinculoDemarcacao,
 } from '../../../../../../packages/shared/src/consulta';
 import { ClassificacaoArea } from '../../../../../../packages/shared/src/paciente';
 import { MAX_DOCUMENT_SIZE_BYTES } from '../../documentos/documentos.constants';
@@ -46,6 +52,14 @@ import { CorrigirLesaoDto, CreateLesaoDto } from './dto/lesao.dto';
 import { ConsentimentosImagemController, LesoesController } from '../presentation/lesoes.controller';
 import { LesaoMongoRepository } from '../infrastructure/mongo/lesao-mongo.repository';
 import { ConsentimentoImagem, Lesao } from '../domain/lesao.entity';
+import { Estoma } from '../domain/estoma.entity';
+import { Demarcacao } from '../domain/demarcacao.entity';
+import { EstomaRepository } from './ports/estoma.repository';
+import { DemarcacaoRepository } from './ports/demarcacao.repository';
+import { EstomasService } from './estomas.service';
+import { EstomasController } from '../presentation/estomas.controller';
+import { EstomaMongoRepository } from '../infrastructure/mongo/estoma-mongo.repository';
+import { CorrigirEstomaDto, CreateEstomaDto } from './dto/estoma.dto';
 import { ProdutosService } from '../../produtos/application/produtos.service';
 import { AssinarConsultaDto, CreateAdendoConsultaDto, CreateConsultaDto, DiagnosticoDto, PresignAnexoConsultaDto, UpdateConsultaDto } from './dto/consulta.dto';
 
@@ -90,12 +104,12 @@ function consultasEmMemoria() {
       if (pendente) c.auditoriaAssinaturaPendente = true;
       else delete c.auditoriaAssinaturaPendente;
     },
-    async assinar(clinicaId, id, autorId, versao, assinatura, cobranca, identificacoesLesoes) {
+    async assinar(clinicaId, id, autorId, versao, assinatura, cobranca, identificacoesLesoes, identificacoesEstomas) {
       // R1: simula outra tela salvando ENTRE a leitura e a gravação condicional da assinatura.
       if (repo.aoAssinar) { const f = repo.aoAssinar; repo.aoAssinar = undefined; await f(); }
       const c = consultas.find((x) => x.id === id && x.clinicaId === clinicaId && x.enfermeiroId === autorId && x.status === StatusConsulta.RASCUNHO && x.versao === versao);
       if (!c) return null;
-      Object.assign(c, { status: StatusConsulta.ASSINADA, assinatura, cobranca, ...(identificacoesLesoes ? { identificacoesLesoes } : {}) });
+      Object.assign(c, { status: StatusConsulta.ASSINADA, assinatura, cobranca, ...(identificacoesLesoes ? { identificacoesLesoes } : {}), ...(identificacoesEstomas ? { identificacoesEstomas } : {}) });
       return { ...c };
     },
     async atualizarCobranca(clinicaId, id, cobranca) {
@@ -108,6 +122,12 @@ function consultasEmMemoria() {
       const c = consultas.find((x) => x.id === id && x.clinicaId === clinicaId && x.status === StatusConsulta.ASSINADA);
       if (!c) return null;
       c.desfechoLesoesStatus = status;
+      return { ...c };
+    },
+    async atualizarDesfechoEstomas(clinicaId, id, status) {
+      const c = consultas.find((x) => x.id === id && x.clinicaId === clinicaId && x.status === StatusConsulta.ASSINADA);
+      if (!c) return null;
+      c.desfechoEstomasStatus = status;
       return { ...c };
     },
     async listAdendos(clinicaId, consultaId) {
@@ -206,6 +226,55 @@ function lesoesEmMemoria() {
   return { repo, lesoes, consentimentos };
 }
 
+/** Estomas em memória com as MESMAS condições do Mongo (status só de ATIVO; versão; índice único pacienteId+numero). */
+export function estomasEmMemoria() {
+  const estomas: Estoma[] = [];
+  let seq = 0;
+  const repo: EstomaRepository & { forcarCorridaNumero?: number; falharAlterarStatus?: number } = {
+    async create(data) {
+      if (estomas.some((e) => e.pacienteId === data.pacienteId && e.numero === data.numero)) throw Object.assign(new Error('dup'), { code: 11000 });
+      const e = { ...data, id: `65f00000000000000000d${String(++seq).padStart(3, '0')}`, status: 'ATIVO', correcoes: [], versao: 1, criadoEm: new Date(), atualizadoEm: new Date() } as Estoma;
+      estomas.push(e);
+      return { ...e };
+    },
+    async ultimoNumero(clinicaId, pacienteId) {
+      if (repo.forcarCorridaNumero && repo.forcarCorridaNumero-- > 0) return 0;
+      return Math.max(0, ...estomas.filter((e) => e.clinicaId === clinicaId && e.pacienteId === pacienteId).map((e) => e.numero));
+    },
+    async findById(clinicaId, id) {
+      const e = estomas.find((x) => x.id === id && x.clinicaId === clinicaId);
+      return e ? { ...e } : null;
+    },
+    async listByPaciente(clinicaId, pacienteId) {
+      return estomas.filter((e) => e.clinicaId === clinicaId && e.pacienteId === pacienteId).map((e) => ({ ...e }));
+    },
+    async corrigir(clinicaId, id, versao, identificacao, correcao) {
+      const e = estomas.find((x) => x.id === id && x.clinicaId === clinicaId && x.versao === versao);
+      if (!e) return null;
+      delete e.tipoOutra;
+      delete e.construcaoOutra;
+      delete e.dataCirurgia;
+      Object.assign(e, identificacao, { versao: e.versao + 1, correcoes: [...e.correcoes, correcao] });
+      return { ...e };
+    },
+    async alterarStatus(clinicaId, id, m) {
+      if (repo.falharAlterarStatus && repo.falharAlterarStatus-- > 0) throw new Error('mongo indisponivel');
+      const e = estomas.find((x) => x.id === id && x.clinicaId === clinicaId && x.status === 'ATIVO');
+      if (!e) return null;
+      Object.assign(e, { status: m.status, motivoEncerramento: m.motivoEncerramento, statusConsultaId: m.consultaId, statusAlteradoPor: m.por, statusAlteradoEm: m.em });
+      return { ...e };
+    },
+  };
+  return { repo, estomas };
+}
+
+/** Demarcações em memória: só o necessário para vincular ao estoma (leitura por id). */
+function demarcacoesParaVinculo() {
+  const lista: Demarcacao[] = [];
+  const repo = { async findById(clinicaId: string, id: string) { return lista.find((d) => d.id === id && d.clinicaId === clinicaId) ?? null; } } as unknown as DemarcacaoRepository;
+  return { repo, lista };
+}
+
 /** Cobranças em memória com o índice único parcial de consultaId. */
 function cobrancasEmMemoria() {
   const cobrancas: Cobranca[] = [];
@@ -254,6 +323,16 @@ function montar(opts: { coren?: string | null; valorPadrao?: number; modulos?: M
     pacientes as unknown as PacientesService,
     produtos as unknown as ProdutosService,
   );
+  const est = estomasEmMemoria();
+  const dem = demarcacoesParaVinculo();
+  const estomasService = new EstomasService(
+    est.repo,
+    c.repo,
+    dem.repo,
+    { create: auditCreate } as unknown as AuditLogRepository,
+    pacientes as unknown as PacientesService,
+    produtos as unknown as ProdutosService,
+  );
   const service = new ConsultasService(
     c.repo,
     { create: auditCreate } as unknown as AuditLogRepository,
@@ -264,9 +343,10 @@ function montar(opts: { coren?: string | null; valorPadrao?: number; modulos?: M
     opts.modulos ?? new ModulosAvaliacaoRegistry([]),
     (opts.storage ?? storageFake()) as never,
     lesoesService,
+    estomasService,
   );
   const eventos = () => auditCreate.mock.calls.map((x) => x[0].event);
-  return { service, lesoesService, les, c, cob, auditCreate, eventos };
+  return { service, lesoesService, estomasService, les, est, dem, c, cob, auditCreate, eventos };
 }
 
 /** Salva/assina com a versão GRAVADA (o que a tela faria depois de ler a consulta). */
@@ -667,10 +747,10 @@ describe('5b — validação compartilhada do módulo de incontinência anal', (
 });
 
 describe('5b — disponibilidade por classificação do paciente (IU = incontinência urinária e anal)', () => {
-  it('a tela oferece IU e incontinência anal só para paciente com IU; ferida só para FA; ostomia ainda sem módulo', () => {
+  it('a tela oferece IU e incontinência anal só para paciente com IU; ferida só para FA; ostomia só para OT (5d)', () => {
     expect(modulosDisponiveis([ClassificacaoArea.IU])).toEqual(['IU', 'INCONTINENCIA_ANAL']);
-    expect(modulosDisponiveis([ClassificacaoArea.FA, ClassificacaoArea.OT])).toEqual(['FERIDA']);
-    expect(modulosDisponiveis([ClassificacaoArea.OT])).toEqual([]);
+    expect(modulosDisponiveis([ClassificacaoArea.FA, ClassificacaoArea.OT])).toEqual(['FERIDA', 'OSTOMIA']);
+    expect(modulosDisponiveis([ClassificacaoArea.OT])).toEqual(['OSTOMIA']);
     expect(modulosDisponiveis([ClassificacaoArea.IU, ClassificacaoArea.FA])).toEqual(['IU', 'INCONTINENCIA_ANAL', 'FERIDA']);
   });
 
@@ -1323,5 +1403,473 @@ describe('R1.1 — versão do rascunho, selo de integridade e pendências pós-a
     expect(await errosDe(UpdateConsultaDto, { evolucao: { texto: 'x' } })).toContain('versao');
     expect(await errosDe(AssinarConsultaDto, { cobranca: { incluidaEmPacote: true } })).toContain('versao');
     expect(await errosDe(AssinarConsultaDto, { cobranca: { incluidaEmPacote: true }, versao: 2 })).toEqual([]);
+  });
+});
+
+// ======================================================================================================================
+// Etapa 5d — OSTOMIAS: estomas, módulo OSTOMIA, desfecho na assinatura e snapshot da identificação.
+// ======================================================================================================================
+
+const montarOst = (opts: Parameters<typeof montar>[0] = {}) => montar({ modulos: registroComFerida(), classificacoes: ['OT'], ...opts });
+
+const estomaDto = (over: Record<string, unknown> = {}) =>
+  ({
+    pacienteId: PACIENTE,
+    tipo: 'COLOSTOMIA',
+    permanencia: 'TEMPORARIA',
+    construcao: 'TERMINAL',
+    dataCirurgia: '2026-10-01',
+    localizacao: 'fossa ilíaca esquerda',
+    ...over,
+  }) as CreateEstomaDto;
+
+const moduloOstomia = (avaliacoes: unknown[], extra: Record<string, unknown> = {}) => ({
+  avaliacao: { modulos: [{ area: AreaModuloAvaliacao.OSTOMIA, dados: { avaliacoes, ...extra } as Record<string, unknown> }] },
+});
+const avOst = (estomaId: string, over: Record<string, unknown> = {}) => ({ estomaId, desfecho: { situacao: 'EM_ACOMPANHAMENTO' }, ...over });
+
+describe('5d — cadastro de estomas', () => {
+  it('ENFERMEIRO cadastra com número sequencial por paciente, status ATIVO; auditado só com ids e tipo', async () => {
+    const m = montarOst();
+    const e1 = await m.estomasService.criar(estomaDto(), AUTOR);
+    const e2 = await m.estomasService.criar(estomaDto({ tipo: 'ILEOSTOMIA', construcao: 'EM_ALCA' }), COLEGA);
+    expect([e1.numero, e2.numero]).toEqual([1, 2]);
+    expect(e1).toMatchObject({ status: 'ATIVO', clinicaId: CLINICA, criadoPor: 'enf-autor', versao: 1, correcoes: [] });
+    const ev = m.auditCreate.mock.calls.find((x) => x[0].event === AuditEvent.ESTOMA_CREATED)![0];
+    expect(ev.metadata).toMatchObject({ estomaId: e1.id, pacienteId: PACIENTE, numero: 1, tipo: 'COLOSTOMIA' });
+    expect(JSON.stringify(ev.metadata)).not.toMatch(/fossa|iliaca/);
+  });
+
+  it('número sem corrida: leitura atrasada bate no índice único e o serviço tenta o próximo', async () => {
+    const m = montarOst();
+    await m.estomasService.criar(estomaDto(), AUTOR);
+    m.est.repo.forcarCorridaNumero = 1;
+    expect((await m.estomasService.criar(estomaDto(), AUTOR)).numero).toBe(2);
+  });
+
+  it('só para paciente OT: [IU]/[FA] -> 400; paciente de outra clínica -> 404', async () => {
+    await expect(montarOst({ classificacoes: ['IU'] }).estomasService.criar(estomaDto(), AUTOR)).rejects.toThrow(/classificacao OT/);
+    await expect(montarOst({ classificacoes: ['FA'] }).estomasService.criar(estomaDto(), AUTOR)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(montarOst().estomasService.criar(estomaDto(), DE_OUTRA_CLINICA)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it.each([
+    ['tipo OUTRA sem texto', { tipo: 'OUTRA' }, /tipoOutra: obrigatorio/],
+    ['construção OUTRA sem texto', { construcao: 'OUTRA' }, /construcaoOutra: obrigatorio/],
+    ['tipoOutra fora de OUTRA', { tipoOutra: 'x' }, /tipoOutra: so se aplica/],
+    ['"dupla boca" não existe como construção', { construcao: 'DUPLA_BOCA' }, /construcao: valor invalido/],
+    ['localização vazia', { localizacao: '  ' }, /localizacao: obrigatorio/],
+    ['data da cirurgia no futuro', { dataCirurgia: '2999-01-01' }, /dataCirurgia: nao pode estar no futuro/],
+  ])('validação: %s -> 400', async (_t, over, erro) => {
+    await expect(montarOst().estomasService.criar(estomaDto(over), AUTOR)).rejects.toThrow(erro);
+  });
+
+  it('tipo e construção OUTRA com texto são aceitos; data da cirurgia é opcional', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(
+      estomaDto({ tipo: 'OUTRA', tipoOutra: ' vesicostomia ', construcao: 'OUTRA', construcaoOutra: 'dupla abertura', dataCirurgia: undefined }),
+      AUTOR,
+    );
+    expect(e).toMatchObject({ tipoOutra: 'vesicostomia', construcaoOutra: 'dupla abertura' });
+  });
+
+  it('SECRETARIA, ADMIN e SUPER_ADMIN não cadastram nem leem conteúdo clínico (403)', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    for (const quem of [SECRETARIA, ADMIN, SUPER]) {
+      await expect(m.estomasService.criar(estomaDto(), quem)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(m.estomasService.listar({ pacienteId: PACIENTE }, quem)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(m.estomasService.obter(e.id, undefined, quem)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(m.estomasService.historico({ pacienteId: PACIENTE }, quem)).rejects.toBeInstanceOf(ForbiddenException);
+    }
+  });
+
+  it('enfermeiro da clínica lê; leitura por não autor é auditada; outra clínica -> 404', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    await m.estomasService.obter(e.id, undefined, AUTOR);
+    expect(m.eventos()).not.toContain(AuditEvent.ESTOMA_VIEWED);
+    await m.estomasService.obter(e.id, undefined, COLEGA);
+    expect(m.eventos()).toContain(AuditEvent.ESTOMA_VIEWED);
+    await expect(m.estomasService.obter(e.id, undefined, DE_OUTRA_CLINICA)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(m.estomasService.listar({ pacienteId: PACIENTE }, DE_OUTRA_CLINICA)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('nunca apaga: nenhum método de exclusão no serviço nem no repositório; nenhuma rota de status/exclusão', () => {
+    expect(Object.getOwnPropertyNames(EstomasService.prototype).join(',')).not.toMatch(/excluir|delete|remover/i);
+    expect(Object.getOwnPropertyNames(EstomasController.prototype).join(',')).not.toMatch(/excluir|delete|remover|status/i);
+    expect(Object.getOwnPropertyNames(EstomaMongoRepository.prototype).join(',')).not.toMatch(/delete|remove|excluir/i);
+  });
+});
+
+describe('5d — correção versionada do estoma', () => {
+  it('guarda autor, data, motivo e valores anteriores; incrementa a versão; audita só nomes de campo', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const c = await m.estomasService.corrigir(
+      e.id,
+      { ...estomaDto({ permanencia: 'DEFINITIVA', localizacao: 'flanco esquerdo' }), motivo: 'erro de digitação no cadastro', versao: 1 } as CorrigirEstomaDto,
+      COLEGA,
+    );
+    expect(c.versao).toBe(2);
+    expect(c).toMatchObject({ permanencia: 'DEFINITIVA', localizacao: 'flanco esquerdo' });
+    expect(c.correcoes[0]).toMatchObject({
+      por: 'enf-colega',
+      motivo: 'erro de digitação no cadastro',
+      anterior: { permanencia: 'TEMPORARIA', localizacao: 'fossa ilíaca esquerda', tipo: 'COLOSTOMIA' },
+    });
+    const ev = m.auditCreate.mock.calls.find((x) => x[0].event === AuditEvent.ESTOMA_CORRIGIDO)![0];
+    expect(ev.metadata.campos).toEqual(['permanencia', 'localizacao']);
+    expect(JSON.stringify(ev.metadata)).not.toMatch(/flanco|fossa/);
+  });
+
+  it('versão desatualizada -> 409; nada mudou -> 400; motivo curto -> rejeitado pelo DTO', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    await m.estomasService.corrigir(e.id, { ...estomaDto({ localizacao: 'novo local' }), motivo: 'correção de local', versao: 1 } as CorrigirEstomaDto, AUTOR);
+    await expect(
+      m.estomasService.corrigir(e.id, { ...estomaDto({ localizacao: 'outro' }), motivo: 'correção atrasada', versao: 1 } as CorrigirEstomaDto, AUTOR),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(
+      m.estomasService.corrigir(e.id, { ...estomaDto({ localizacao: 'novo local' }), motivo: 'sem nenhuma mudança', versao: 2 } as CorrigirEstomaDto, AUTOR),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    const erros = (await validate(plainToInstance(CorrigirEstomaDto, { ...estomaDto(), motivo: 'curto', versao: 1 }))).map((x) => x.property);
+    expect(erros).toContain('motivo');
+  });
+
+  it('campo opcional removido na correção sai do estoma (sem herdar o valor antigo)', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const c = await m.estomasService.corrigir(
+      e.id,
+      { ...estomaDto({ dataCirurgia: undefined }), motivo: 'data não confirmada', versao: 1 } as CorrigirEstomaDto,
+      AUTOR,
+    );
+    expect(c.dataCirurgia).toBeUndefined();
+    expect(c.correcoes[0].anterior.dataCirurgia).toBe('2026-10-01');
+  });
+});
+
+describe('5d — vínculo com a demarcação (lado a lado demarcado × local final)', () => {
+  const demarcacaoAssinada = (m: ReturnType<typeof montarOst>, over: Partial<Demarcacao> = {}) => {
+    const d = {
+      id: '65f000000000000000000e01',
+      clinicaId: CLINICA,
+      pacienteId: PACIENTE,
+      realizadaPor: 'enf-autor',
+      status: 'ASSINADA',
+      versao: 2,
+      conteudo: { data: '2026-09-20', posicoesExaminadas: ['EM_PE'], locais: [{ descricao: 'quadrante inferior esquerdo', primeiraEscolha: true }] },
+      criadoEm: new Date(),
+      atualizadoEm: new Date(),
+      ...over,
+    } as unknown as Demarcacao;
+    m.dem.lista.push(d);
+    return d;
+  };
+
+  it('estoma aponta a demarcação ASSINADA, registra local final e divergência; o histórico mostra os dois lados', async () => {
+    const m = montarOst();
+    const d = demarcacaoAssinada(m);
+    const e = await m.estomasService.criar(
+      estomaDto({ demarcacaoId: d.id, localFinal: 'flanco esquerdo', divergeDaDemarcacao: 'SIM', divergenciaDescricao: 'ajuste intraoperatório' }),
+      AUTOR,
+    );
+    expect(e).toMatchObject({ demarcacaoId: d.id, localFinal: 'flanco esquerdo', divergeDaDemarcacao: 'SIM' });
+    const [h] = await m.estomasService.historico({ pacienteId: PACIENTE }, AUTOR);
+    expect(h.demarcacao).toMatchObject({ id: d.id, demarcado: 'quadrante inferior esquerdo', localFinal: 'flanco esquerdo', divergeDaDemarcacao: 'SIM' });
+  });
+
+  it('exige local final e divergência; SIM exige descrição; sem demarcação os campos são recusados', async () => {
+    const m = montarOst();
+    const d = demarcacaoAssinada(m);
+    await expect(m.estomasService.criar(estomaDto({ demarcacaoId: d.id }), AUTOR)).rejects.toThrow(/localFinal: obrigatorio/);
+    await expect(m.estomasService.criar(estomaDto({ demarcacaoId: d.id, localFinal: 'x' }), AUTOR)).rejects.toThrow(/divergeDaDemarcacao: obrigatorio/);
+    await expect(m.estomasService.criar(estomaDto({ demarcacaoId: d.id, localFinal: 'x', divergeDaDemarcacao: 'SIM' }), AUTOR)).rejects.toThrow(/divergenciaDescricao: obrigatorio/);
+    await expect(m.estomasService.criar(estomaDto({ localFinal: 'x' }), AUTOR)).rejects.toThrow(/localFinal: so se aplica/);
+    expect(validarVinculoDemarcacao({ demarcacaoId: d.id, localFinal: 'x', divergeDaDemarcacao: 'NAO_SE_SABE' })).toEqual([]);
+  });
+
+  it('demarcação em RASCUNHO, de outro paciente ou inexistente não pode ser vinculada', async () => {
+    const m = montarOst();
+    const rascunho = demarcacaoAssinada(m, { status: 'RASCUNHO' as never });
+    const outro = demarcacaoAssinada(m, { id: '65f000000000000000000e02', pacienteId: OUTRO_PACIENTE });
+    const base = { localFinal: 'x', divergeDaDemarcacao: 'NAO' };
+    await expect(m.estomasService.criar(estomaDto({ ...base, demarcacaoId: rascunho.id }), AUTOR)).rejects.toThrow(/ja assinada/);
+    await expect(m.estomasService.criar(estomaDto({ ...base, demarcacaoId: outro.id }), AUTOR)).rejects.toThrow(/nao encontrada para este paciente/);
+    await expect(m.estomasService.criar(estomaDto({ ...base, demarcacaoId: '65f000000000000000000eff' }), AUTOR)).rejects.toThrow(/nao encontrada para este paciente/);
+  });
+});
+
+describe('5d — validação do módulo OSTOMIA (compartilhada)', () => {
+  const ID = '65f00000000000000000d001';
+  const erros = (avaliacao: Record<string, unknown>) =>
+    validarModuloOstomia({ avaliacoes: [{ estomaId: ID, desfecho: { situacao: 'EM_ACOMPANHAMENTO' }, ...avaliacao }] }, '2026-12-14');
+
+  it('avaliação completa válida passa; módulo vazio passa', () => {
+    expect(
+      erros({
+        estoma: { cor: 'ROSA_AVERMELHADA', umidade: 'UMIDO', forma: 'REDONDA', protrusao: 'PROTUSO', alturaCm: 1.5, medida: { diametroMm: 32, dataMedida: '2026-12-01' }, juncaoMucocutanea: 'INTEGRA' },
+        pelePeriestomal: { achados: ['ERITEMA', 'MACERACAO'], regioes: [{ posicaoHora: 3 }, { posicaoHora: 9 }] },
+        efluente: { tipo: ['FEZES', 'MUCO'], consistencia: 'PASTOSA', volumeMl24h: 600, aspectoUrina: 'claro' },
+        complicacoes: { itens: ['HERNIA_PERIESTOMAL', 'OUTRA'], outraTexto: 'x' },
+        dispositivos: [{ sistema: 'DUAS_PECAS', placa: 'CONVEXA', bolsa: 'DRENAVEL', recorteMm: 35, acessorios: ['PASTA'], trocaACadaDias: 3, descricao: 'sem código' }],
+      }),
+    ).toEqual([]);
+    expect(validarModuloOstomia({})).toEqual([]);
+  });
+
+  it.each([
+    ['desfecho ausente', () => validarModuloOstomia({ avaliacoes: [{ estomaId: '65f00000000000000000d001' }] }), /desfecho: obrigatorio/],
+    ['ENCERRADO sem motivo', () => erros({ desfecho: { situacao: 'ENCERRADO' } }), /desfecho\.motivo: obrigatorio quando ENCERRADO/],
+    ['motivo fora de ENCERRADO', () => erros({ desfecho: { situacao: 'REVERTIDO', motivo: 'x' } }), /desfecho\.motivo: so se aplica/],
+    ['INTEGRA com outro achado', () => erros({ pelePeriestomal: { achados: ['INTEGRA', 'ERITEMA'] } }), /INTEGRA exclui os demais/],
+    ['região com pele íntegra', () => erros({ pelePeriestomal: { achados: ['INTEGRA'], regioes: [{ posicaoHora: 3 }] } }), /regioes: so se aplica quando a pele nao esta integra/],
+    ['hora fora de 1-12', () => erros({ pelePeriestomal: { achados: ['ERITEMA'], regioes: [{ posicaoHora: 13 }] } }), /posicaoHora: inteiro de 1 a 12/],
+    ['diâmetro e comprimento×largura juntos', () => erros({ estoma: { medida: { diametroMm: 30, comprimentoMm: 30, larguraMm: 20, dataMedida: '2026-12-01' } } }), /informe diametro OU comprimento x largura/],
+    ['comprimento sem largura', () => erros({ estoma: { medida: { comprimentoMm: 30, dataMedida: '2026-12-01' } } }), /comprimento e largura devem ser informados juntos/],
+    ['medida sem data', () => erros({ estoma: { medida: { diametroMm: 30 } } }), /dataMedida: obrigatorio quando ha medida/],
+    ['complicação OUTRA sem texto', () => erros({ complicacoes: { itens: ['OUTRA'] } }), /outraTexto: obrigatorio quando OUTRA/],
+    ['texto sem OUTRA', () => erros({ complicacoes: { itens: ['EDEMA'], outraTexto: 'x' } }), /outraTexto: so se aplica/],
+    ['dispositivo sem produto nem descrição', () => erros({ dispositivos: [{ sistema: 'UMA_PECA' }] }), /informe o produto do catalogo e\/ou a descricao/],
+    ['recorteMm e pré-cortado juntos', () => erros({ dispositivos: [{ recorteMm: 30, preCortado: true, descricao: 'x' }] }), /recorte em mm OU pre-cortado/],
+    ['consistência de Bristol não existe', () => erros({ efluente: { consistencia: 'BRISTOL_4' } }), /consistencia: valor invalido/],
+    [
+      'estoma repetido',
+      () => validarModuloOstomia({ avaliacoes: [{ estomaId: '65f00000000000000000d001', desfecho: { situacao: 'EM_ACOMPANHAMENTO' } }, { estomaId: '65f00000000000000000d001', desfecho: { situacao: 'EM_ACOMPANHAMENTO' } }] }),
+      /estoma repetido/,
+    ],
+    ['campo desconhecido (sem escore/alerta)', () => erros({ escore: 3 }), /escore: campo nao permitido/],
+  ])('recusa: %s', (_t, fn, esperado) => {
+    expect(fn().join(' | ')).toMatch(esperado);
+  });
+
+  it('só registro: volume, diâmetro e altura extremos continuam válidos (nenhum limiar clínico, nenhum alerta)', () => {
+    expect(erros({ efluente: { volumeMl24h: 5000 }, estoma: { alturaCm: 8, medida: { diametroMm: 90, dataMedida: '2026-12-01' } } })).toEqual([]);
+  });
+
+  it('listas e avisos do módulo não trazem rótulo precoce/tardia, Bristol, escore nem semáforo', () => {
+    const fonte = [JSON.stringify(COMPLICACOES_ESTOMA), JSON.stringify(AVISOS_OSTOMIA)].join(' ');
+    expect(fonte).not.toMatch(/PRECOCE|TARDIA|BRISTOL|ESCORE|SEMAFORO/i);
+    expect(AVISOS_OSTOMIA.autocuidado).toBe('Não existe instrumento validado de capacidade de autocuidado.');
+  });
+
+  it('dias desde a cirurgia: texto informativo, nunca "precoce/tardia"', () => {
+    expect(textoDiasDesdeCirurgia('2026-12-04', '2026-12-14')).toBe('10 dias desde a cirurgia');
+    expect(textoDiasDesdeCirurgia('2026-12-13', '2026-12-14')).toBe('1 dia desde a cirurgia');
+    expect(textoDiasDesdeCirurgia(undefined, '2026-12-14')).toBeNull();
+  });
+});
+
+describe('5d — módulo OSTOMIA na consulta', () => {
+  it('disponível só para OT: paciente [IU]/[FA] recebe 400', async () => {
+    for (const cls of [['IU'], ['FA']]) {
+      const m = montarOst({ classificacoes: cls });
+      await expect(m.service.criar(dtoBase(moduloOstomia([])), AUTOR)).rejects.toThrow(/nao disponivel para a classificacao/);
+    }
+  });
+
+  it('estoma inexistente, de outro paciente ou não ativo -> 400; ativo aceito', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    await expect(m.service.criar(dtoBase(moduloOstomia([avOst('65f00000000000000000dfff')])), AUTOR)).rejects.toThrow(/nao encontrado para este paciente/);
+    m.est.estomas[0].pacienteId = OUTRO_PACIENTE;
+    await expect(m.service.criar(dtoBase(moduloOstomia([avOst(e.id)])), AUTOR)).rejects.toThrow(/nao encontrado para este paciente/);
+    m.est.estomas[0].pacienteId = PACIENTE;
+    m.est.estomas[0].status = 'REVERTIDO';
+    await expect(m.service.criar(dtoBase(moduloOstomia([avOst(e.id)])), AUTOR)).rejects.toThrow(/nao esta ativo/);
+    m.est.estomas[0].status = 'ATIVO';
+    await expect(m.service.criar(dtoBase(moduloOstomia([avOst(e.id)])), AUTOR)).resolves.toBeDefined();
+  });
+
+  it('dados inválidos -> 400 com o NOME do campo, sem o valor digitado', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    await expect(m.service.criar(dtoBase(moduloOstomia([avOst(e.id, { complicacoes: { itens: ['OUTRA'] } })])), AUTOR)).rejects.toThrow(/complicacoes\.outraTexto/);
+  });
+
+  it('produto do catálogo citado no dispositivo precisa existir; descrição livre dispensa o código', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const comCodigo = (codigo: number) => moduloOstomia([avOst(e.id, { dispositivos: [{ produtoCodigo: codigo }] })]);
+    await expect(m.service.criar(dtoBase(comCodigo(999)), AUTOR)).rejects.toThrow(/Produto do catalogo nao encontrado/);
+    await expect(m.service.criar(dtoBase(comCodigo(101)), AUTOR)).resolves.toBeDefined();
+  });
+
+  it('educação e autocuidado entram no módulo, sem escore', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const c = await m.service.criar(
+      dtoBase(
+        moduloOstomia([avOst(e.id)], {
+          sessoesEducacao: [{ temas: 'troca da bolsa', participantes: ['PACIENTE', 'FAMILIAR'], materialEntregue: 'folheto', descricaoAutocuidado: 'realizou a troca com supervisão' }],
+        }),
+      ),
+      AUTOR,
+    );
+    expect((c.avaliacao.modulos[0].dados as { sessoesEducacao: unknown[] }).sessoesEducacao).toHaveLength(1);
+  });
+
+  it('auditoria da consulta lista só a área do módulo, nunca o conteúdo', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    await m.service.criar(dtoBase(moduloOstomia([avOst(e.id, { efluente: { aspectoUrina: 'turva com sedimento' } })])), AUTOR);
+    const ev = m.auditCreate.mock.calls.find((x) => x[0].event === AuditEvent.CONSULTA_ENFERMAGEM_CREATED)![0];
+    expect(ev.metadata.modulos).toEqual(['OSTOMIA']);
+    expect(JSON.stringify(ev.metadata)).not.toMatch(/turva|sedimento/);
+  });
+});
+
+describe('5d — desfecho aplicado na ASSINATURA, snapshot e trava', () => {
+  const assinarComDesfecho = async (m: ReturnType<typeof montarOst>, estomaId: string, desfecho: Record<string, unknown>, quem = AUTOR) => {
+    const c = await m.service.criar(dtoBase(moduloOstomia([avOst(estomaId, { desfecho })])), quem);
+    return assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true } }, undefined, quem);
+  };
+
+  it('rascunho NÃO aplica o desfecho; a assinatura aplica REVERTIDO com o consultaId', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const c = await m.service.criar(dtoBase(moduloOstomia([avOst(e.id, { desfecho: { situacao: 'REVERTIDO' } })])), AUTOR);
+    expect(m.est.estomas[0].status).toBe('ATIVO');
+    const assinada = await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR);
+    expect(m.est.estomas[0]).toMatchObject({ status: 'REVERTIDO', statusConsultaId: c.id, statusAlteradoPor: 'enf-autor' });
+    expect(assinada.desfechoEstomasStatus).toBe(StatusDesfechoEstomas.APLICADO);
+    expect(assinada.pendencias).toEqual([]);
+    const ev = m.auditCreate.mock.calls.find((x) => x[0].event === AuditEvent.ESTOMA_STATUS_ALTERADO)![0];
+    expect(ev.metadata).toMatchObject({ consultaId: c.id, estomaId: e.id, de: 'ATIVO', para: 'REVERTIDO' });
+  });
+
+  it('ENCERRADO grava o motivo; EM_ACOMPANHAMENTO não muda nada nem ganha o campo de situação', async () => {
+    const m = montarOst();
+    const e1 = await m.estomasService.criar(estomaDto(), AUTOR);
+    const e2 = await m.estomasService.criar(estomaDto(), AUTOR);
+    await assinarComDesfecho(m, e1.id, { situacao: 'ENCERRADO', motivo: 'paciente transferido' });
+    expect(m.est.estomas[0]).toMatchObject({ status: 'ENCERRADO', motivoEncerramento: 'paciente transferido' });
+    const acompanhamento = await assinarComDesfecho(m, e2.id, { situacao: 'EM_ACOMPANHAMENTO' });
+    expect(m.est.estomas[1].status).toBe('ATIVO');
+    expect(acompanhamento.desfechoEstomasStatus).toBeUndefined();
+  });
+
+  it('FALHA simulada: consulta ASSINADA com PENDENTE_APLICACAO (auditado), estoma continua ATIVO; 200 com pendência', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    m.est.repo.falharAlterarStatus = 1;
+    const assinada = await assinarComDesfecho(m, e.id, { situacao: 'REVERTIDO' });
+    expect(assinada.status).toBe(StatusConsulta.ASSINADA);
+    expect(assinada.desfechoEstomasStatus).toBe(StatusDesfechoEstomas.PENDENTE_APLICACAO);
+    expect(assinada.pendencias).toEqual(['DESFECHO_ESTOMAS']);
+    expect(m.c.consultas[0].desfechoEstomasStatus).toBe(StatusDesfechoEstomas.PENDENTE_APLICACAO);
+    expect(m.est.estomas[0].status).toBe('ATIVO');
+    expect(m.eventos()).toEqual(expect.arrayContaining([AuditEvent.ESTOMA_STATUS_NAO_APLICADO, AuditEvent.CONSULTA_DESFECHO_ESTOMAS_PENDENTE]));
+  });
+
+  it('reaplicar -> APLICADO com o desfecho GRAVADO; reaplicar 2x é idempotente (sem evento duplicado)', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    m.est.repo.falharAlterarStatus = 1;
+    const assinada = await assinarComDesfecho(m, e.id, { situacao: 'REVERTIDO' });
+
+    const r1 = await m.service.aplicarDesfechoEstomas(assinada.id, undefined, COLEGA);
+    expect(r1).toMatchObject({ desfechoEstomasStatus: 'APLICADO', aplicadas: [e.id], jaAplicadas: [], conflitos: [], falhas: [] });
+    expect(m.est.estomas[0]).toMatchObject({ status: 'REVERTIDO', statusConsultaId: assinada.id });
+    const alteracoes = () => m.eventos().filter((x) => x === AuditEvent.ESTOMA_STATUS_ALTERADO).length;
+    expect(alteracoes()).toBe(1);
+
+    const r2 = await m.service.aplicarDesfechoEstomas(assinada.id, undefined, AUTOR);
+    expect(r2).toMatchObject({ desfechoEstomasStatus: 'APLICADO', aplicadas: [], jaAplicadas: [e.id], conflitos: [] });
+    expect(alteracoes()).toBe(1);
+    expect(m.eventos()).toContain(AuditEvent.CONSULTA_DESFECHO_ESTOMAS_REAPLICADO);
+  });
+
+  it('CONFLITO: estoma já fechado por OUTRA consulta não é sobrescrito; auditado e devolvido', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    m.est.repo.falharAlterarStatus = 1;
+    const pendente = await assinarComDesfecho(m, e.id, { situacao: 'REVERTIDO' });
+    const outra = await m.service.criar(dtoBase(moduloOstomia([avOst(e.id, { desfecho: { situacao: 'ENCERRADO', motivo: 'alta do servico' } })])), COLEGA);
+    await assinarAtual(m, outra.id, { cobranca: { incluidaEmPacote: true } }, undefined, COLEGA);
+
+    const r = await m.service.aplicarDesfechoEstomas(pendente.id, undefined, AUTOR);
+    expect(r).toMatchObject({ aplicadas: [], conflitos: [e.id], desfechoEstomasStatus: 'APLICADO' });
+    expect(m.est.estomas[0]).toMatchObject({ status: 'ENCERRADO', statusConsultaId: outra.id });
+    const ev = m.auditCreate.mock.calls.find((x) => x[0].event === AuditEvent.ESTOMA_DESFECHO_CONFLITO)![0];
+    expect(ev.metadata).toMatchObject({ consultaId: pendente.id, estomaId: e.id, fechadoPorConsultaId: outra.id, statusAtual: 'ENCERRADO' });
+  });
+
+  it('estoma encerrado por outra consulta ANTES de assinar -> 409, nada assinado', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const rascunho = await m.service.criar(dtoBase(moduloOstomia([avOst(e.id)])), AUTOR);
+    await assinarComDesfecho(m, e.id, { situacao: 'ENCERRADO', motivo: 'encerrado em outra consulta' }, COLEGA);
+    await expect(assinarAtual(m, rascunho.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR)).rejects.toBeInstanceOf(ConflictException);
+    expect(m.c.consultas.find((c) => c.id === rascunho.id)!.status).toBe(StatusConsulta.RASCUNHO);
+  });
+
+  it('reaplicar: rascunho -> 409; SECRETARIA/ADMIN -> 403; outra clínica -> 404', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const rascunho = await m.service.criar(dtoBase(moduloOstomia([avOst(e.id)])), AUTOR);
+    await expect(m.service.aplicarDesfechoEstomas(rascunho.id, undefined, AUTOR)).rejects.toBeInstanceOf(ConflictException);
+    for (const quem of [SECRETARIA, ADMIN]) await expect(m.service.aplicarDesfechoEstomas(rascunho.id, undefined, quem)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(m.service.aplicarDesfechoEstomas(rascunho.id, undefined, DE_OUTRA_CLINICA)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('snapshot da identificação gravado na assinatura e coberto pelo selo; correção posterior não altera o registrado', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const assinada = await assinarComDesfecho(m, e.id, { situacao: 'EM_ACOMPANHAMENTO' });
+    expect(assinada.identificacoesEstomas).toEqual([
+      expect.objectContaining({ estomaId: e.id, numero: 1, tipo: 'COLOSTOMIA', permanencia: 'TEMPORARIA', construcao: 'TERMINAL', dataCirurgia: '2026-10-01', localizacao: 'fossa ilíaca esquerda', versaoCadastro: 1 }),
+    ]);
+    await m.estomasService.corrigir(e.id, { ...estomaDto({ localizacao: 'flanco direito' }), motivo: 'local corrigido depois', versao: 1 } as CorrigirEstomaDto, AUTOR);
+    const lida = await m.service.obter(assinada.id, undefined, AUTOR);
+    expect(lida.integridade).toBe('VALIDA');
+    expect(lida.identificacoesEstomas![0]).toMatchObject({ localizacao: 'fossa ilíaca esquerda', versaoCadastro: 1 });
+    // Adulterar o snapshot quebra o selo.
+    m.c.consultas[0].identificacoesEstomas![0].localizacao = 'adulterado';
+    expect((await m.service.obter(assinada.id, undefined, AUTOR)).integridade).toBe('FALHA');
+  });
+
+  it('consulta sem módulo Ostomia não ganha campos de estoma e mantém o selo de antes', async () => {
+    const m = montarOst();
+    const { assinada } = await criarEAssinar(m, { incluidaEmPacote: true });
+    expect(assinada.identificacoesEstomas).toBeUndefined();
+    expect(assinada.desfechoEstomasStatus).toBeUndefined();
+  });
+
+  it('alterar a consulta depois de assinada -> 409 (trava); módulo só muda por adendo', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const assinada = await assinarComDesfecho(m, e.id, { situacao: 'EM_ACOMPANHAMENTO' });
+    await expect(
+      m.service.atualizarRascunho(assinada.id, { ...moduloOstomia([avOst(e.id, { estoma: { cor: 'PALIDA' } })]), versao: assinada.versao } as UpdateConsultaDto, AUTOR),
+    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(assinarAtual(m, assinada.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR)).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('histórico do estoma: só consultas ASSINADAS, medidas com data em ordem, dispositivos em uso; rascunho não entra', async () => {
+    const m = montarOst();
+    const e = await m.estomasService.criar(estomaDto(), AUTOR);
+    const medida = (mm: number, data: string) => ({ estoma: { medida: { diametroMm: mm, dataMedida: data } } });
+    const c1 = await m.service.criar(dtoBase(moduloOstomia([avOst(e.id, { ...medida(40, '2026-11-01'), dispositivos: [{ sistema: 'UMA_PECA', descricao: 'bolsa antiga' }] })])), AUTOR);
+    await assinarAtual(m, c1.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR);
+    const c2 = await m.service.criar(dtoBase(moduloOstomia([avOst(e.id, { ...medida(34, '2026-12-01'), dispositivos: [{ sistema: 'DUAS_PECAS', placa: 'CONVEXA', descricao: 'bolsa atual' }] })])), COLEGA);
+    await assinarAtual(m, c2.id, { cobranca: { incluidaEmPacote: true } }, undefined, COLEGA);
+    await m.service.criar(dtoBase(moduloOstomia([avOst(e.id, medida(99, '2026-12-10'))])), AUTOR); // rascunho
+
+    const [h] = await m.estomasService.historico({ pacienteId: PACIENTE }, AUTOR);
+    expect(h.avaliacoes.map((a) => a.consultaId)).toEqual([c1.id, c2.id]);
+    expect(h.medidas.map((x) => [x.dataMedida, x.diametroMm])).toEqual([['2026-11-01', 40], ['2026-12-01', 34]]);
+    expect(h.dispositivosEmUso).toEqual([expect.objectContaining({ descricao: 'bolsa atual', placa: 'CONVEXA' })]);
+    expect(JSON.stringify(h)).not.toMatch(/alerta|escore|semaforo|precoce|tardia/i);
+  });
+
+  it('ativos primeiro na ficha do paciente', async () => {
+    const m = montarOst();
+    const e1 = await m.estomasService.criar(estomaDto(), AUTOR);
+    await m.estomasService.criar(estomaDto(), AUTOR);
+    await assinarComDesfecho(m, e1.id, { situacao: 'REVERTIDO' });
+    const lista = await m.estomasService.listar({ pacienteId: PACIENTE }, AUTOR);
+    expect(lista.map((x) => [x.numero, x.status])).toEqual([[2, 'ATIVO'], [1, 'REVERTIDO']]);
   });
 });

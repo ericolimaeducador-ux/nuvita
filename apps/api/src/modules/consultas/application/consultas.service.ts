@@ -22,6 +22,7 @@ import { PacientesService } from '../../pacientes/application/pacientes.service'
 import {
   AreaModuloAvaliacao,
   ModuloFerida,
+  ModuloOstomia,
   anexosDoModuloFerida,
   anexosReferenciados,
   classificacaoLiberaModulo,
@@ -38,11 +39,13 @@ import {
   PendenciaAssinatura,
   StatusCobrancaConsulta,
   StatusConsulta,
+  StatusDesfechoEstomas,
   StatusDesfechoLesoes,
   avaliacaoVazia,
   planejamentoVazio,
 } from '../domain/consulta-enfermagem.entity';
 import { ModulosAvaliacaoRegistry } from '../domain/modulos-avaliacao.registry';
+import { EstomasService, ResultadoDesfechosEstomas } from './estomas.service';
 import { LesoesService, ResultadoDesfechos } from './lesoes.service';
 import { ConsultaRepository, ConteudoConsulta } from './ports/consulta.repository';
 import {
@@ -75,6 +78,16 @@ export interface ResultadoDesfechoLesoesConsulta {
   aplicadas: string[];
   jaAplicadas: string[];
   /** Lesões fechadas por OUTRA consulta: o desfecho desta não foi aplicado (não sobrescreve). */
+  conflitos: string[];
+  falhas: string[];
+}
+
+export interface ResultadoDesfechoEstomasConsulta {
+  consultaId: string;
+  desfechoEstomasStatus?: StatusDesfechoEstomas;
+  aplicadas: string[];
+  jaAplicadas: string[];
+  /** Estomas fechados por OUTRA consulta: o desfecho desta não foi aplicado (não sobrescreve). */
   conflitos: string[];
   falhas: string[];
 }
@@ -119,6 +132,7 @@ export class ConsultasService {
     private readonly modulos: ModulosAvaliacaoRegistry,
     @Inject(CONSULTA_ANEXO_STORAGE) private readonly storage: DocumentStorage,
     private readonly lesoes: LesoesService,
+    private readonly estomas: EstomasService,
   ) {}
 
   // ---------------- criação e rascunho (só o enfermeiro autor) ----------------
@@ -197,6 +211,8 @@ export class ConsultasService {
     if (!coren) throw new UnprocessableEntityException('Informe o COREN no seu perfil para assinar a consulta.');
     // Ferida (5c): as lesões avaliadas precisam continuar abertas (outra consulta pode ter encerrado alguma).
     await this.lesoes.assertLesoesAbertasParaAssinar(atual);
+    // Ostomia (5d): os estomas avaliados precisam continuar ativos.
+    await this.estomas.assertEstomasAtivosParaAssinar(atual);
 
     const decisao: CobrancaConsulta = dto.cobranca.incluidaEmPacote
       ? { incluidaEmPacote: true, status: StatusCobrancaConsulta.INCLUIDA_EM_PACOTE }
@@ -208,7 +224,13 @@ export class ConsultasService {
 
     // Identificação das lesões avaliadas, como está AGORA (vai junto e entra no selo).
     const identificacoesLesoes = await this.lesoes.identificacoesParaAssinatura(atual);
-    const selada: ConsultaEnfermagem = identificacoesLesoes ? { ...atual, identificacoesLesoes } : atual;
+    // Identificação dos estomas avaliados (5d): mesma ideia, também entra no selo.
+    const identificacoesEstomas = await this.estomas.identificacoesParaAssinatura(atual);
+    const selada: ConsultaEnfermagem = {
+      ...atual,
+      ...(identificacoesLesoes ? { identificacoesLesoes } : {}),
+      ...(identificacoesEstomas ? { identificacoesEstomas } : {}),
+    };
 
     // O selo é calculado sobre o conteúdo DESTA versão, e a gravação filtra por { RASCUNHO, versao }: se outra tela
     // salvou no meio do caminho, nada é gravado (409) — o selo de A nunca fica com o conteúdo de B.
@@ -221,6 +243,7 @@ export class ConsultasService {
       { enfermeiroId: context.user.sub, coren, dataAssinatura, hash: this.hashAssinatura(selada, coren, dataAssinatura) },
       decisao,
       identificacoesLesoes,
+      identificacoesEstomas,
     );
     if (!assinada) await this.conflitoDeGravacao(clinicaId, id);
 
@@ -255,6 +278,17 @@ export class ConsultasService {
         .catch(() => ({ ...atual, desfechoLesoesStatus: StatusDesfechoLesoes.PENDENTE_APLICACAO }));
     }
 
+    // Desfecho dos estomas avaliados (5d): mesma regra (só na assinatura; falha -> PENDENTE_APLICACAO).
+    try {
+      atual = await this.registrarDesfechoEstomas(atual, await this.estomas.aplicarDesfechos(atual, context), context);
+    } catch (erro) {
+      this.logger.error(`Desfecho dos estomas da consulta ${id} nao aplicado: ${(erro as Error).message}`);
+      atual = await this.repo
+        .atualizarDesfechoEstomas(clinicaId, id, StatusDesfechoEstomas.PENDENTE_APLICACAO)
+        .then((c) => c ?? { ...atual, desfechoEstomasStatus: StatusDesfechoEstomas.PENDENTE_APLICACAO })
+        .catch(() => ({ ...atual, desfechoEstomasStatus: StatusDesfechoEstomas.PENDENTE_APLICACAO }));
+    }
+
     // Cobrança: pacote (só auditoria) ou geração idempotente; falha -> PENDENTE_GERACAO (já gravado na assinatura).
     try {
       if (decisao.incluidaEmPacote) {
@@ -270,6 +304,7 @@ export class ConsultasService {
     if (auditoriaPendente) pendencias.push('AUDITORIA');
     if (atual.cobranca?.status === StatusCobrancaConsulta.PENDENTE_GERACAO) pendencias.push('COBRANCA');
     if (atual.desfechoLesoesStatus === StatusDesfechoLesoes.PENDENTE_APLICACAO) pendencias.push('DESFECHO_LESOES');
+    if (atual.desfechoEstomasStatus === StatusDesfechoEstomas.PENDENTE_APLICACAO) pendencias.push('DESFECHO_ESTOMAS');
     return { ...atual, ...(auditoriaPendente ? { auditoriaAssinaturaPendente: true } : {}), pendencias };
   }
 
@@ -324,6 +359,52 @@ export class ConsultasService {
       // Se nem isso gravar, os eventos de auditoria ficam como rastro; a rota de reaplicar continua valendo.
       this.logger.warn(`Situacao do desfecho da consulta ${consulta.id} nao gravada: ${(erro as Error).message}`);
       return { ...consulta, desfechoLesoesStatus: status };
+    }
+  }
+
+  /**
+   * Reaplica EXATAMENTE os desfechos gravados na consulta ASSINADA nos estomas (mesmo padrão das lesões). Idempotente:
+   * estoma já fechado por esta consulta não muda; fechado por OUTRA consulta não é sobrescrito (conflito auditado e
+   * devolvido). Acesso: ENFERMEIRO da clínica. Não devolve conteúdo clínico.
+   */
+  async aplicarDesfechoEstomas(id: string, clinicaIdQuery: string | undefined, context: ConsultaRequestContext): Promise<ResultadoDesfechoEstomasConsulta> {
+    this.assertEnfermeiro(context.user);
+    const clinicaId = resolveTenantClinicaId(context.user, clinicaIdQuery);
+    const consulta = await this.obterOuFalhar(clinicaId, id);
+    if (consulta.status !== StatusConsulta.ASSINADA) throw new ConflictException('O desfecho so e aplicado em consulta assinada.');
+    const resultado = await this.estomas.aplicarDesfechos(consulta, context);
+    const atualizada = await this.registrarDesfechoEstomas(consulta, resultado, context);
+    await this.audit(AuditEvent.CONSULTA_DESFECHO_ESTOMAS_REAPLICADO, context, {
+      clinicaId,
+      consultaId: id,
+      aplicadas: resultado.aplicadas.length,
+      jaAplicadas: resultado.jaAplicadas.length,
+      conflitos: resultado.conflitos.length,
+      falhas: resultado.falhas.length,
+    });
+    return {
+      consultaId: id,
+      desfechoEstomasStatus: atualizada.desfechoEstomasStatus,
+      aplicadas: resultado.aplicadas,
+      jaAplicadas: resultado.jaAplicadas,
+      conflitos: resultado.conflitos,
+      falhas: resultado.falhas,
+    };
+  }
+
+  /** Grava APLICADO / PENDENTE_APLICACAO na consulta (só quando há desfecho que fecha estoma). Conflito não é falha. */
+  private async registrarDesfechoEstomas(consulta: ConsultaEnfermagem, r: ResultadoDesfechosEstomas, context: ConsultaRequestContext): Promise<ConsultaEnfermagem> {
+    if (r.aSerAplicadas === 0) return consulta;
+    const status = r.falhas.length > 0 ? StatusDesfechoEstomas.PENDENTE_APLICACAO : StatusDesfechoEstomas.APLICADO;
+    if (status === StatusDesfechoEstomas.PENDENTE_APLICACAO) {
+      await this.audit(AuditEvent.CONSULTA_DESFECHO_ESTOMAS_PENDENTE, context, { clinicaId: consulta.clinicaId, consultaId: consulta.id, falhas: r.falhas.length });
+    }
+    if (consulta.desfechoEstomasStatus === status) return consulta;
+    try {
+      return (await this.repo.atualizarDesfechoEstomas(consulta.clinicaId, consulta.id, status)) ?? { ...consulta, desfechoEstomasStatus: status };
+    } catch (erro) {
+      this.logger.warn(`Situacao do desfecho dos estomas da consulta ${consulta.id} nao gravada: ${(erro as Error).message}`);
+      return { ...consulta, desfechoEstomasStatus: status };
     }
   }
 
@@ -547,6 +628,12 @@ export class ConsultasService {
         m.dados = (await this.lesoes.validarModuloDaConsulta(alvo.clinicaId, alvo.pacienteId, m.dados as ModuloFerida)) as Record<string, unknown>;
       }
     }
+    // Ostomia (5d): estomas ATIVOS do paciente + produtos do catálogo nos dispositivos.
+    for (const m of validados) {
+      if (m.area === AreaModuloAvaliacao.OSTOMIA) {
+        m.dados = (await this.estomas.validarModuloDaConsulta(alvo.clinicaId, alvo.pacienteId, m.dados as ModuloOstomia)) as Record<string, unknown>;
+      }
+    }
     const citados = new Set(validados.flatMap((m) => anexosReferenciados(m)));
     if (citados.size > 0) {
       const existentes = alvo.consultaId ? await this.repo.listAnexos(alvo.clinicaId, alvo.consultaId) : [];
@@ -717,6 +804,8 @@ export class ConsultasService {
         evolucao: consulta.evolucao,
         // Só entra quando existe (consultas sem módulo Ferida mantêm exatamente o mesmo selo de antes).
         ...(consulta.identificacoesLesoes ? { identificacoesLesoes: consulta.identificacoesLesoes } : {}),
+        // Idem 5d: consultas sem módulo Ostomia mantêm exatamente o mesmo selo de antes.
+        ...(consulta.identificacoesEstomas ? { identificacoesEstomas: consulta.identificacoesEstomas } : {}),
       },
       coren,
       dataAssinatura: dataAssinatura.toISOString(),
@@ -736,7 +825,7 @@ export class ConsultasService {
   }
 }
 
-function stableStringify(value: unknown): string {
+export function stableStringify(value: unknown): string {
   if (value instanceof Date) return JSON.stringify(value.toISOString());
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map((item) => stableStringify(item)).join(',')}]`;

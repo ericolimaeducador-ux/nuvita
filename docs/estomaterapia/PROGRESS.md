@@ -5,7 +5,8 @@ Last updated: 2026-11-30 (wrap-up and restart point — documentation only; noth
 ## What this project is
 Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux/nuvita) into the new Nuvita Estomaterapia, using the nuvita-psi codebase as the FULL base (security, access rules, tenancy, audit, redirects, automatic messages, screen structure). Only clinical/typing screens and clinical content change from Psychology to Stomatherapy. nuvita-psi is the premium reference. Master plan (source of truth) lives in the Claude.ai project doc "Plano mestre"; THIS file is the engineering handoff — read it FIRST.
 
-## Current state (2026-11-30)
+## Current state (2026-12-14)
+- Stage 5d (ostomies + Right 9) is implemented on branch `estomaterapia/etapa5d-ostomias`, PR open against `estomaterapia/integracao` (NOT merged; see the PR table).
 - Stages 1–4, 5a, 5b, 5c and R1 are DONE and merged into `estomaterapia/integracao` (PRs #18–#25 and #27–#32; integracao HEAD f7e6b65 = merge of #32).
 - `main` contains the new base through the accidental merge #26, with NO deploy. Production = 7520a9b = branch `producao/2026-10-21`.
   NEVER deploy from `main` before Phase 4.
@@ -44,6 +45,7 @@ All PRs below are MERGED into `estomaterapia/integracao` (except #26, which went
 | #29 | 4b — charge type `consulta_enfermagem` | Manual "consulta de avaliação" charge REMOVED (double-charge risk); setting renamed to `valorConsultaCentavos` (default `VALOR_CONSULTA_PADRAO_CENTAVOS` = 22000). |
 | #30 | 5b — IU + anal incontinence | Assessment modules + consultation attachments (docs/etapas/ETAPA-5B-IU-ANAL.md). |
 | #31 | 5c — feridas | Lesion registry (`lesoes`), FERIDA module (FA), ABI, image consent (`consentimentos_imagem`), photo measurement (geometry only, zero AI), read-only lesion history, outcome re-apply route (docs/etapas/ETAPA-5C-FERIDAS.md). |
+| 5d | 5d — ostomias + Right 9 | PR open, awaiting review. Stoma registry (`estomas`), pre-operative marking (`demarcacoes_estoma`), OSTOMIA module (OT), per-patient commercial-sharing consent + single guard `assertPodeCompartilharComercial`, analytics masks OT patients (docs/etapas/ETAPA-5D-OSTOMIAS.md). |
 | #32 | R1 — reliability | External-review fixes + owner decisions A/B/C — see "Stage R1" below. |
 
 - CLASSIFICATION MEANING (corrected in 5b, confirmed by Erico): IU = incontinência urinária E anal; FA = feridas; OT = ostomias.
@@ -62,8 +64,7 @@ API entry point, GitHub Actions deploy workflows. Any later mention of them in t
 - **Execution:** no date yet. Until then production stays as it is.
 
 ## NEXT ACTIONS (in order)
-a) **Stage 5d — Ostomias (OT).** Requires alignment with Erico BEFORE any code. Do not start without his go-ahead. (Mapped in
-   CLASSIFICACAO_DO_MODULO, no module yet; content only from a cited source, otherwise TODO(conteudo).)
+a) **Review and merge the 5d PR** (Erico decides; never merged by the agent). Then stage 5e (itemised instruments: OST/DET, SACS, Stoma-QOL, OAI-23).
 b) **Stage R2 — reliability, after 5d:**
    - real attachment integrity: hash computed on the server, no replacement of the stored object, attachment manifest inside the
      consultation seal;
@@ -119,12 +120,27 @@ Time-window dependent; they pass in isolation: S3 document URL read, reminder sc
   - lesoes: { pacienteId: 1, numero: 1 } unique; { clinicaId: 1, pacienteId: 1, status: 1 }; { clinicaId: 1 } (5c).
   - consentimentos_imagem: { clinicaId: 1, pacienteId: 1 } unique, partialFilterExpression { revogadoEm: { $type: 'null' } }, name
     consentimento_vigente_unico; { clinicaId: 1, pacienteId: 1, criadoEm: -1 }; { clinicaId: 1 } (5c).
+  - estomas: { pacienteId: 1, numero: 1 } unique; { clinicaId: 1, pacienteId: 1, status: 1 }; { clinicaId: 1 } (5d).
+  - demarcacoes_estoma: { clinicaId: 1, pacienteId: 1, criadoEm: -1 }; { clinicaId: 1 } (5d).
+  - demarcacoes_estoma_adendos: { demarcacaoId: 1, numero: 1 } unique; { clinicaId: 1 } (5d).
+  - demarcacoes_estoma_anexos: { clinicaId: 1, demarcacaoId: 1, criadoEm: 1 }; { clinicaId: 1 } (5d).
+  - consentimentos_comercial: { clinicaId: 1, pacienteId: 1 } unique, partialFilterExpression { revogadoEm: { $type: 'null' } }, name
+    consentimento_comercial_vigente_unico; { clinicaId: 1, pacienteId: 1, criadoEm: -1 }; { clinicaId: 1 } (5d).
 - Documents size limit: `MAX_DOCUMENT_SIZE_BYTES` is 10 MB but the documents module's error message says "50MB". Consultation attachments use the constant (10 MB). Fix the message (documents module) when convenient.
 - Legacy prontuarios (registroPsicologico, relatorioJudicial, old records) stay READ-ONLY in the old `prontuarios` collection; the new consultation lives in `consultas_enfermagem`. Nothing was migrated or deleted.
 - registroPsicologico exists in 1 old prontuario; fichaAvaliacaoIU/registroEnfermagem/relatorioJudicial exist in old data but not in the PSI schema (strict mode ignores, does not delete) — handle in Phase 3.
 - Stage 5c: lesion status is applied AFTER the signature without a transaction (same pattern as the charge). A failed write leaves the
   consultation signed with desfechoLesoesStatus = PENDENTE_APLICACAO; POST /consultas/:id/lesoes/aplicar-desfecho re-applies it idempotently
   (never overwrites a lesion closed by another consultation — returned as a conflict).
+- Stage 5d: stoma status is applied AFTER the signature without a transaction (same pattern as 5c); `desfechoEstomasStatus = PENDENTE_APLICACAO` +
+  `POST /consultas/:id/estomas/aplicar-desfecho` re-applies idempotently and never overwrites a stoma closed by another consultation.
+- Stage 5d, Right 9: no current outbound path shares identifiable patient data with a manufacturer/distributor/supplier (mapped with file:line in
+  docs/etapas/ETAPA-5D-OSTOMIAS.md and frozen by `direito9-saidas.spec.ts`). `assertPodeCompartilharComercial(clinicaId, pacienteId, opts?)` must be
+  called by ANY future path that could reach that sector. TODO(legal): consent term text and LGPD legal basis; TODO(legal): nurse competence for
+  pre-operative marking in Brazil (fixed notice on screen).
+- Stage 5d: analytics `cobrancas-psicologia` and `perda-seguimento` hide id/name of OT patients (`pacienteOculto`), which reduces their usefulness for OT.
+- Known: `npm audit --omit=dev --audit-level=critical` reports 1 critical (`mongodb` driver SRV validation, GHSA-qmhq-mh7j-xr7c, range >=3.3.3 <7.8.0)
+  inherited from the base; stage 5d changed no dependency. Needs its own PR (driver bump).
 - Stage 5c: the measurement tool draws on an SVG layer over the photo (not a <canvas>): same interactions, native image coordinates, testable.
 
 ## Stage R1 — reliability (confirmed findings of an external review)

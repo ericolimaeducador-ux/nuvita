@@ -372,6 +372,11 @@ export class LesoesService {
     return revogado;
   }
 
+  /** Consentimento de imagem vigente? (consulta silenciosa; quem recusa audita com o evento do seu próprio fluxo). */
+  async temConsentimentoImagemVigente(clinicaId: string, pacienteId: string): Promise<boolean> {
+    return !!(await this.repo.consentimentoVigente(clinicaId, pacienteId));
+  }
+
   /** Foto nova de ferida exige consentimento vigente. Recusa auditada (sem dado clínico). */
   async assertConsentimentoVigente(clinicaId: string, pacienteId: string, context: LesaoRequestContext, meta: Record<string, unknown>): Promise<void> {
     if (await this.repo.consentimentoVigente(clinicaId, pacienteId)) return;

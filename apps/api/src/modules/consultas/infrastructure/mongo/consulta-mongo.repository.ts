@@ -7,8 +7,10 @@ import {
   AssinaturaConsulta,
   CobrancaConsulta,
   ConsultaEnfermagem,
+  IdentificacaoEstomaRegistrada,
   IdentificacaoLesaoRegistrada,
   StatusConsulta,
+  StatusDesfechoEstomas,
   StatusDesfechoLesoes,
 } from '../../domain/consulta-enfermagem.entity';
 import { ConsultaRepository, ConteudoConsulta, NovaConsulta } from '../../application/ports/consulta.repository';
@@ -65,6 +67,7 @@ export class ConsultaMongoRepository implements ConsultaRepository {
     assinatura: AssinaturaConsulta,
     cobranca: CobrancaConsulta,
     identificacoesLesoes?: IdentificacaoLesaoRegistrada[],
+    identificacoesEstomas?: IdentificacaoEstomaRegistrada[],
   ): Promise<ConsultaEnfermagem | null> {
     if (!isValidObjectId(id)) return null;
     const doc = await this.model
@@ -76,6 +79,7 @@ export class ConsultaMongoRepository implements ConsultaRepository {
             assinatura,
             cobranca,
             ...(identificacoesLesoes ? { identificacoesLesoes } : {}),
+            ...(identificacoesEstomas ? { identificacoesEstomas } : {}),
             atualizadoEm: new Date(),
           },
         },
@@ -111,6 +115,18 @@ export class ConsultaMongoRepository implements ConsultaRepository {
       .findOneAndUpdate(
         { _id: id, clinicaId, status: StatusConsulta.ASSINADA },
         { $set: { desfechoLesoesStatus: status, atualizadoEm: new Date() } },
+        { new: true },
+      )
+      .lean();
+    return doc ? this.toEntity(doc) : null;
+  }
+
+  async atualizarDesfechoEstomas(clinicaId: string, id: string, status: StatusDesfechoEstomas): Promise<ConsultaEnfermagem | null> {
+    if (!isValidObjectId(id)) return null;
+    const doc = await this.model
+      .findOneAndUpdate(
+        { _id: id, clinicaId, status: StatusConsulta.ASSINADA },
+        { $set: { desfechoEstomasStatus: status, atualizadoEm: new Date() } },
         { new: true },
       )
       .lean();

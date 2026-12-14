@@ -15,6 +15,7 @@ import { ProdutosPage } from '@/pages/ProdutosPage';
 import { CaptacaoPage } from '@/pages/CaptacaoPage';
 import { FinanceiroPacientesPage } from '@/pages/FinanceiroPacientesPage';
 import { ConsultaEnfermagemPage } from '@/pages/ConsultaEnfermagemPage';
+import { DemarcacaoPage } from '@/pages/DemarcacaoPage';
 import { CaptacaoPacientesPage } from '@/pages/CaptacaoPacientesPage';
 import { AgendaPage } from '@/pages/AgendaPage';
 import { ProntuariosPage } from '@/pages/ProntuariosPage';
@@ -90,6 +91,8 @@ export function AppRoutes() {
                 escrever: só o autor — regra da API). Ver e2e/matriz-rotas.pw.ts. */}
             <Route element={<ProtectedRoute roles={[Papel.ENFERMEIRO]} modulo={Modulo.PACIENTES} />}>
               <Route path="/pacientes/:id/consultas/:consultaId" element={<ConsultaEnfermagemPage />} />
+              {/* Demarcação pré-operatória (5d): conteúdo clínico, só enfermeiro (mesma regra da consulta). */}
+              <Route path="/pacientes/:id/demarcacoes/:demarcacaoId" element={<DemarcacaoPage />} />
             </Route>
             <Route element={<ProtectedRoute modulo={Modulo.AGENDA} />}>
               <Route path="/agenda" element={<AgendaPage />} />

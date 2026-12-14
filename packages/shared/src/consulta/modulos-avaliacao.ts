@@ -2,6 +2,7 @@ import { ClassificacaoArea } from '../paciente/classificacao';
 import { ModuloIncontinenciaAnal, validarModuloIncontinenciaAnal } from './modulo-incontinencia-anal';
 import { ModuloIU, validarModuloIU } from './modulo-iu';
 import { ModuloFerida, anexosDoModuloFerida, validarModuloFerida } from './modulo-ferida';
+import { ModuloOstomia, validarModuloOstomia } from './modulo-ostomia';
 
 /** Áreas do slot `avaliacao.modulos` da consulta de enfermagem (união discriminada por `area`). */
 export enum AreaModuloAvaliacao {
@@ -14,11 +15,12 @@ export enum AreaModuloAvaliacao {
 export type ModuloAvaliacaoTipado =
   | { area: AreaModuloAvaliacao.IU; dados: ModuloIU }
   | { area: AreaModuloAvaliacao.INCONTINENCIA_ANAL; dados: ModuloIncontinenciaAnal }
-  | { area: AreaModuloAvaliacao.FERIDA; dados: ModuloFerida };
+  | { area: AreaModuloAvaliacao.FERIDA; dados: ModuloFerida }
+  | { area: AreaModuloAvaliacao.OSTOMIA; dados: ModuloOstomia };
 
 /**
  * Classificação do paciente que libera cada módulo (decisão do Erico, 05/11/2026): IU = incontinência urinária E anal;
- * FA = feridas; OT = ostomias. FERIDA tem módulo desde a 5c; OSTOMIA já mapeado para a 5d, sem módulo ainda.
+ * FA = feridas; OT = ostomias. FERIDA tem módulo desde a 5c; OSTOMIA desde a 5d.
  */
 export const CLASSIFICACAO_DO_MODULO: Record<AreaModuloAvaliacao, ClassificacaoArea> = {
   [AreaModuloAvaliacao.IU]: ClassificacaoArea.IU,
@@ -32,6 +34,7 @@ export const VALIDADORES_MODULO: Partial<Record<AreaModuloAvaliacao, (dados: unk
   [AreaModuloAvaliacao.IU]: validarModuloIU,
   [AreaModuloAvaliacao.INCONTINENCIA_ANAL]: validarModuloIncontinenciaAnal,
   [AreaModuloAvaliacao.FERIDA]: validarModuloFerida,
+  [AreaModuloAvaliacao.OSTOMIA]: (dados: unknown) => validarModuloOstomia(dados),
 };
 
 /** A classificação do paciente libera a área? (Só o mapeamento; se o módulo tem conteúdo é outra pergunta.) */

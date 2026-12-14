@@ -110,6 +110,7 @@ export const MATRIZ_API: Record<string, string> = {
   'POST /consultas/:id/adendos': 'E',
   // etapa 5c: reaplicar o desfecho do módulo Ferida nas lesões (consulta assinada; idempotente; sem conteúdo clínico)
   'POST /consultas/:id/lesoes/aplicar-desfecho': 'E',
+  'POST /consultas/:id/estomas/aplicar-desfecho': 'E',
   // anexos da consulta (etapa 5b): conteúdo clínico — enviar/confirmar só o autor em rascunho, ler = quem lê a consulta (regra no serviço)
   'POST /consultas/:id/anexos/presign-upload': 'E',
   'POST /consultas/:id/anexos/:anexoId/confirmar-upload': 'E',
@@ -125,6 +126,26 @@ export const MATRIZ_API: Record<string, string> = {
   'GET /consentimentos-imagem': 'E',
   'POST /consentimentos-imagem': 'E',
   'POST /consentimentos-imagem/:id/revogar': 'E',
+
+  // estomas, demarcação pré-operatória e Direito 9 (5d): conteúdo clínico só do enfermeiro
+  'POST /estomas': 'E',
+  'GET /estomas': 'E',
+  'GET /estomas/historico': 'E',
+  'GET /estomas/:id': 'E',
+  'PATCH /estomas/:id': 'E',
+  'POST /demarcacoes': 'E',
+  'GET /demarcacoes': 'E',
+  'GET /demarcacoes/:id': 'E',
+  'PATCH /demarcacoes/:id': 'E',
+  'POST /demarcacoes/:id/assinar': 'E',
+  'POST /demarcacoes/:id/adendos': 'E',
+  'POST /demarcacoes/:id/anexos/presign-upload': 'E',
+  'POST /demarcacoes/:id/anexos/:anexoId/confirmar-upload': 'E',
+  'GET /demarcacoes/:id/anexos': 'E',
+  'GET /demarcacoes/:id/anexos/:anexoId/access-url': 'E',
+  'GET /consentimentos-comercial': 'E',
+  'POST /consentimentos-comercial': 'E',
+  'POST /consentimentos-comercial/:id/revogar': 'E',
   // financeiro de paciente (etapa 4b): registro de cobranças + avisos (sem processar pagamento). Equipe da clínica;
   // o valor padrão da consulta (configuração) só o ADMIN altera. PACIENTE nunca.
   'POST /cobrancas': 'AES',

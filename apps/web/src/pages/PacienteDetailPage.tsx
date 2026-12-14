@@ -36,6 +36,8 @@ import { AvaliacaoIuSecao } from '@/components/AvaliacaoIuSecao';
 import { CobrancasSecao } from '@/components/CobrancasSecao';
 import { ConsultasSecao } from '@/components/ConsultasSecao';
 import { LesoesSecao } from '@/components/LesoesSecao';
+import { EstomasSecao } from '@/components/EstomasSecao';
+import { DemarcacoesSecao } from '@/components/DemarcacoesSecao';
 import { ChecklistSecao } from '@/components/ChecklistSecao';
 import { EntregasSecao } from '@/components/EntregasSecao';
 import { FollowupSecao } from '@/components/FollowupSecao';
@@ -328,6 +330,18 @@ export function PacienteDetailPage() {
         <SectionErrorBoundary secao="Lesões">
           <LesoesSecao pacienteId={id} />
         </SectionErrorBoundary>
+      )}
+
+      {/* Estomas e demarcações (ostomia, etapa 5d): só enfermeiro, paciente OT. */}
+      {ehEnfermeiro && ((pacQ.data?.classificacoes ?? []) as string[]).includes('OT') && (
+        <>
+          <SectionErrorBoundary secao="Estomas">
+            <EstomasSecao pacienteId={id} />
+          </SectionErrorBoundary>
+          <SectionErrorBoundary secao="Demarcações">
+            <DemarcacoesSecao pacienteId={id} />
+          </SectionErrorBoundary>
+        </>
       )}
 
       {/* Avaliação de IU: enfermeiro/admin escrevem, secretaria lê. Registrar pode levar o paciente elegível ao passo de avaliação. */}

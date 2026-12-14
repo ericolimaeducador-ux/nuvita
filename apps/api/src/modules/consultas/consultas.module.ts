@@ -12,7 +12,22 @@ import { CobrancasModule } from '../cobrancas/cobrancas.module';
 import { PacientesModule } from '../pacientes/pacientes.module';
 import { ProdutosModule } from '../produtos/produtos.module';
 import { LesoesService } from './application/lesoes.service';
-import { LESAO_REPOSITORY } from './consultas.constants';
+import { LESAO_REPOSITORY, ESTOMA_REPOSITORY, DEMARCACAO_REPOSITORY } from './consultas.constants';
+import { EstomasService } from './application/estomas.service';
+import { DemarcacoesService } from './application/demarcacoes.service';
+import { EstomaMongoRepository } from './infrastructure/mongo/estoma-mongo.repository';
+import { DemarcacaoMongoRepository } from './infrastructure/mongo/demarcacao-mongo.repository';
+import { EstomaMongo, EstomaSchema } from './infrastructure/mongo/estoma.schema';
+import {
+  AdendoDemarcacaoMongo,
+  AdendoDemarcacaoSchema,
+  AnexoDemarcacaoMongo,
+  AnexoDemarcacaoSchema,
+  DemarcacaoMongo,
+  DemarcacaoSchema,
+} from './infrastructure/mongo/demarcacao.schema';
+import { EstomasController } from './presentation/estomas.controller';
+import { DemarcacoesController } from './presentation/demarcacoes.controller';
 import { LesaoMongoRepository } from './infrastructure/mongo/lesao-mongo.repository';
 import { ConsentimentoImagemMongo, ConsentimentoImagemSchema, LesaoMongo, LesaoSchema } from './infrastructure/mongo/lesao.schema';
 import { ConsentimentosImagemController, LesoesController } from './presentation/lesoes.controller';
@@ -42,6 +57,10 @@ import { ConsultasController } from './presentation/consultas.controller';
       { name: AnexoConsultaMongo.name, schema: AnexoConsultaSchema },
       { name: LesaoMongo.name, schema: LesaoSchema },
       { name: ConsentimentoImagemMongo.name, schema: ConsentimentoImagemSchema },
+      { name: EstomaMongo.name, schema: EstomaSchema },
+      { name: DemarcacaoMongo.name, schema: DemarcacaoSchema },
+      { name: AdendoDemarcacaoMongo.name, schema: AdendoDemarcacaoSchema },
+      { name: AnexoDemarcacaoMongo.name, schema: AnexoDemarcacaoSchema },
       { name: AuditLogMongo.name, schema: AuditLogSchema },
       { name: UserMongo.name, schema: UserSchema },
     ]),
@@ -49,13 +68,15 @@ import { ConsultasController } from './presentation/consultas.controller';
     CobrancasModule,
     ProdutosModule,
   ],
-  controllers: [ConsultasController, LesoesController, ConsentimentosImagemController],
+  controllers: [ConsultasController, LesoesController, ConsentimentosImagemController, EstomasController, DemarcacoesController],
   providers: [
     ConsultasService,
     LesoesService,
+    EstomasService,
+    DemarcacoesService,
     JwtAuthGuard,
     RolesGuard,
-    // Módulos da Avaliação com conteúdo: IU e incontinência anal (5b), ferida (5c). Ostomia (5d) ainda sem módulo.
+    // Módulos da Avaliação com conteúdo: IU e incontinência anal (5b), ferida (5c). Ostomia (5d).
     {
       provide: ModulosAvaliacaoRegistry,
       useFactory: () =>
@@ -68,6 +89,8 @@ import { ConsultasController } from './presentation/consultas.controller';
     { provide: CONSULTA_ANEXO_STORAGE, useExisting: S3DocumentStorageService },
     { provide: CONSULTA_REPOSITORY, useClass: ConsultaMongoRepository },
     { provide: LESAO_REPOSITORY, useClass: LesaoMongoRepository },
+    { provide: ESTOMA_REPOSITORY, useClass: EstomaMongoRepository },
+    { provide: DEMARCACAO_REPOSITORY, useClass: DemarcacaoMongoRepository },
     { provide: AUDIT_LOG_REPOSITORY, useClass: AuditLogMongoRepository },
     { provide: USER_REPOSITORY, useClass: UserMongoRepository },
   ],

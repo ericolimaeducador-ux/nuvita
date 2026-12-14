@@ -25,6 +25,8 @@ const ROTAS: Array<[string, string, Papel[]]> = [
   ['/pacientes/:id/documentos/prescricao', '/pacientes/p1/documentos/prescricao', ['ENFERMEIRO']],
   // consulta de enfermagem (etapa 5a): conteúdo clínico, só ENFERMEIRO
   ['/pacientes/:id/consultas/:consultaId', '/pacientes/p1/consultas/c1', ['ENFERMEIRO']],
+  // demarcação pré-operatória (etapa 5d): conteúdo clínico, só ENFERMEIRO
+  ['/pacientes/:id/demarcacoes/:demarcacaoId', '/pacientes/p1/demarcacoes/d1', ['ENFERMEIRO']],
   ['/pacientes/:id/documentos/declaracao-comparecimento', '/pacientes/p1/documentos/declaracao-comparecimento', ['ADMIN', 'ENFERMEIRO', 'SECRETARIA']],
   ['/agenda', '/agenda', ['SUPER_ADMIN', 'ADMIN', 'ENFERMEIRO', 'SECRETARIA']],
   ['/prontuarios', '/prontuarios', ['SUPER_ADMIN']],

@@ -41,14 +41,22 @@ describe('ModulosAvaliacao (5b)', () => {
 
   it('paciente FA: "Adicionar módulo" oferece só Feridas (5c)', async () => {
     const user = userEvent.setup();
-    montar({ classificacoes: ['FA', 'OT'] });
+    montar({ classificacoes: ['FA'] });
     await user.click(screen.getByRole('button', { name: /Adicionar módulo/ }));
     const grupo = screen.getByRole('group', { name: 'Módulos disponíveis' });
     expect(within(grupo).getAllByRole('button').map((b) => b.textContent)).toEqual(['Feridas']);
   });
 
-  it('paciente só OT: nenhum módulo disponível (sem botão de adicionar)', () => {
+  it('paciente só OT: "Adicionar módulo" oferece só Ostomia (5d)', async () => {
+    const user = userEvent.setup();
     montar({ classificacoes: ['OT'] });
+    await user.click(screen.getByRole('button', { name: /Adicionar módulo/ }));
+    const grupo = screen.getByRole('group', { name: 'Módulos disponíveis' });
+    expect(within(grupo).getAllByRole('button').map((b) => b.textContent)).toEqual(['Ostomia']);
+  });
+
+  it('paciente sem classificação que libere módulo: nenhum módulo disponível (sem botão de adicionar)', () => {
+    montar({ classificacoes: [] });
     expect(screen.queryByRole('button', { name: /Adicionar módulo/ })).not.toBeInTheDocument();
     expect(screen.getByText('Nenhum módulo de avaliação disponível para a classificação deste paciente.')).toBeInTheDocument();
   });

@@ -22,6 +22,7 @@ import {
   type ItemExame,
   type ModuloIU,
   type ModuloFerida,
+  type ModuloOstomia,
   type ModuloIncontinenciaAnal,
   type TipoIU,
 } from '@shared/consulta';
@@ -35,8 +36,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/use-toast';
 import { apiErrorMessage } from '@/api/client';
 import { consultasApi } from '@/api/resources';
-import type { AnexoConsulta, IdentificacaoLesaoRegistrada } from '@/types';
+import type { AnexoConsulta, IdentificacaoEstomaRegistrada, IdentificacaoLesaoRegistrada } from '@/types';
 import { ModuloFeridaCampos } from './ModuloFerida';
+import { ModuloOstomiaCampos } from './ModuloOstomia';
 
 /**
  * Módulos da etapa Avaliação: Incontinência urinária e Incontinência anal (5b, classificação IU) e Feridas (5c,
@@ -54,6 +56,7 @@ const NOME_MODULO: Partial<Record<AreaModuloAvaliacao, string>> = {
   [AreaModuloAvaliacao.IU]: 'Incontinência urinária',
   [AreaModuloAvaliacao.INCONTINENCIA_ANAL]: 'Incontinência anal',
   [AreaModuloAvaliacao.FERIDA]: 'Feridas',
+  [AreaModuloAvaliacao.OSTOMIA]: 'Ostomia',
 };
 const ROTULO: Record<string, string> = {
   ESFORCO: 'Esforço', URGENCIA: 'Urgência', MISTA: 'Mista', INDEFINIDA: 'Indefinida',
@@ -338,8 +341,8 @@ function ModuloAnalCampos({ consultaId, dados, onChange, editavel }: Comum & { c
 }
 
 export function ModulosAvaliacao({
-  consultaId, pacienteId = '', modulos, onChange, editavel, classificacoes, identificacoesLesoes,
-}: { consultaId: string; pacienteId?: string; identificacoesLesoes?: IdentificacaoLesaoRegistrada[]; modulos: ModuloForm[]; onChange: (m: ModuloForm[]) => void; editavel: boolean; classificacoes: string[] }) {
+  consultaId, pacienteId = '', modulos, onChange, editavel, classificacoes, identificacoesLesoes, identificacoesEstomas,
+}: { consultaId: string; pacienteId?: string; identificacoesLesoes?: IdentificacaoLesaoRegistrada[]; identificacoesEstomas?: IdentificacaoEstomaRegistrada[]; modulos: ModuloForm[]; onChange: (m: ModuloForm[]) => void; editavel: boolean; classificacoes: string[] }) {
   const [escolhendo, setEscolhendo] = useState(false);
   const presentes = new Set(modulos.map((m) => m.area));
   const disponiveis = modulosDisponiveis(classificacoes as ClassificacaoAreaShared[]).filter((a) => !presentes.has(a));
@@ -389,6 +392,9 @@ export function ModulosAvaliacao({
             )}
             {m.area === AreaModuloAvaliacao.FERIDA && (
               <ModuloFeridaCampos consultaId={consultaId} pacienteId={pacienteId} identificacoesLesoes={identificacoesLesoes} editavel={editavel} dados={m.dados as ModuloFerida} onChange={(d) => atualizar(m.area, d as Record<string, unknown>)} />
+            )}
+            {m.area === AreaModuloAvaliacao.OSTOMIA && (
+              <ModuloOstomiaCampos pacienteId={pacienteId} identificacoesEstomas={identificacoesEstomas} editavel={editavel} dados={m.dados as ModuloOstomia} onChange={(d) => atualizar(m.area, d as Record<string, unknown>)} />
             )}
           </div>
         </details>

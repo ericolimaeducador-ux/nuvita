@@ -1,4 +1,4 @@
-import type { IdentificacaoLesao } from '@shared/consulta';
+import type { ConteudoDemarcacao, IdentificacaoEstoma, IdentificacaoLesao, VinculoDemarcacaoEstoma } from '@shared/consulta';
 import { api } from './client';
 import { comoLista, comoObjetoComLista } from '@/lib/consulta';
 import { sha256Hex } from '@/lib/sha256';
@@ -12,6 +12,10 @@ import type {
   AdendoConsulta,
   AnexoConsulta,
   ConsentimentoImagem,
+  ConsentimentoComercial,
+  Demarcacao,
+  Estoma,
+  HistoricoEstoma,
   HistoricoLesao,
   Lesao,
   AvaliacaoIU,
@@ -790,6 +794,13 @@ export const consultasApi = {
         `/consultas/${id}/lesoes/aplicar-desfecho`,
       )
       .then((r) => r.data),
+  /** Reaplica o desfecho do módulo Ostomia nos estomas (idempotente; estoma fechado por outra consulta volta em `conflitos`). */
+  aplicarDesfechoEstomas: (id: string) =>
+    api
+      .post<{ consultaId: string; desfechoEstomasStatus?: 'APLICADO' | 'PENDENTE_APLICACAO'; aplicadas: string[]; jaAplicadas: string[]; conflitos: string[]; falhas: string[] }>(
+        `/consultas/${id}/estomas/aplicar-desfecho`,
+      )
+      .then((r) => r.data),
   listarAnexos: (id: string) =>
     api.get<AnexoConsulta[]>(`/consultas/${id}/anexos`).then((r) => comoLista<AnexoConsulta>(r.data) as AnexoConsulta[]),
   urlAnexo: (id: string, anexoId: string) =>
@@ -838,4 +849,48 @@ export const consentimentoImagemApi = {
   registrar: (pacienteId: string, obtidoEm: string) =>
     api.post<ConsentimentoImagem>('/consentimentos-imagem', { pacienteId, obtidoEm }).then((r) => r.data),
   revogar: (id: string) => api.post<ConsentimentoImagem>(`/consentimentos-imagem/${id}/revogar`).then((r) => r.data),
+};
+
+// ---------- Ostomia (etapa 5d): estomas, demarcações e consentimento comercial (só ENFERMEIRO) ----------
+export type NovoEstomaPayload = IdentificacaoEstoma & VinculoDemarcacaoEstoma;
+
+export const estomasApi = {
+  listByPaciente: (pacienteId: string) =>
+    api.get<Estoma[]>('/estomas', { params: { pacienteId } }).then((r) => comoLista<Estoma>(r.data) as Estoma[]),
+  historico: (pacienteId: string) =>
+    api.get<HistoricoEstoma[]>('/estomas/historico', { params: { pacienteId } }).then((r) => comoLista<HistoricoEstoma>(r.data) as HistoricoEstoma[]),
+  create: (pacienteId: string, payload: NovoEstomaPayload) => api.post<Estoma>('/estomas', { pacienteId, ...payload }).then((r) => r.data),
+  /** Correção versionada (motivo obrigatório; `versao` = a que estava na tela). */
+  corrigir: (id: string, payload: IdentificacaoEstoma & { motivo: string; versao: number }) =>
+    api.patch<Estoma>(`/estomas/${id}`, payload).then((r) => r.data),
+};
+
+export const demarcacoesApi = {
+  listByPaciente: (pacienteId: string) =>
+    api.get<Demarcacao[]>('/demarcacoes', { params: { pacienteId } }).then((r) => comoLista<Demarcacao>(r.data) as Demarcacao[]),
+  get: (id: string) => api.get<Demarcacao>(`/demarcacoes/${id}`).then((r) => r.data),
+  create: (pacienteId: string, conteudo: Partial<ConteudoDemarcacao>) => api.post<Demarcacao>('/demarcacoes', { pacienteId, conteudo }).then((r) => r.data),
+  salvar: (id: string, conteudo: Partial<ConteudoDemarcacao>, versao: number) => api.patch<Demarcacao>(`/demarcacoes/${id}`, { conteudo, versao }).then((r) => r.data),
+  assinar: (id: string, versao: number) => api.post<Demarcacao>(`/demarcacoes/${id}/assinar`, { versao }).then((r) => r.data),
+  adendo: (id: string, motivo: string, texto: string) => api.post(`/demarcacoes/${id}/adendos`, { motivo, texto }).then((r) => r.data),
+  /** Foto de local demarcado (só JPG/PNG, só com consentimento de imagem vigente — regra da API): presign -> PUT direto -> confirmar. */
+  enviarFoto: async (id: string, file: File): Promise<{ id: string }> => {
+    const hash = await sha256Hex(file);
+    const presign = await api
+      .post<{ anexo: { id: string }; uploadUrl: string; requiredHeaders: Record<string, string> }>(`/demarcacoes/${id}/anexos/presign-upload`, { mimeType: file.type, tamanho: file.size, hash })
+      .then((r) => r.data);
+    // NÃO usar a instância `api` no PUT: ela anexaria Authorization e quebraria a assinatura da URL do R2.
+    const put = await fetch(presign.uploadUrl, { method: 'PUT', headers: presign.requiredHeaders, body: file });
+    if (!put.ok) throw new Error('Falha ao enviar o arquivo para o armazenamento.');
+    return api.post<{ id: string }>(`/demarcacoes/${id}/anexos/${presign.anexo.id}/confirmar-upload`).then((r) => r.data);
+  },
+  urlFoto: (id: string, anexoId: string) => api.get<{ accessUrl: string }>(`/demarcacoes/${id}/anexos/${anexoId}/access-url`).then((r) => r.data),
+};
+
+export const consentimentoComercialApi = {
+  get: (pacienteId: string) =>
+    api.get<{ vigente: ConsentimentoComercial | null; historico: ConsentimentoComercial[] }>('/consentimentos-comercial', { params: { pacienteId } }).then((r) => r.data),
+  registrar: (pacienteId: string, obtidoEm: string, destinatario: string) =>
+    api.post<ConsentimentoComercial>('/consentimentos-comercial', { pacienteId, obtidoEm, destinatario }).then((r) => r.data),
+  revogar: (id: string) => api.post<ConsentimentoComercial>(`/consentimentos-comercial/${id}/revogar`).then((r) => r.data),
 };

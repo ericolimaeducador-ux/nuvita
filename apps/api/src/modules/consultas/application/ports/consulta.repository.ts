@@ -1,6 +1,7 @@
 import {
   AdendoConsulta,
   AnexoConsulta,
+  ItemManifestoAnexo,
   AssinaturaConsulta,
   CobrancaConsulta,
   ConsultaEnfermagem,
@@ -41,6 +42,7 @@ export interface ConsultaRepository {
     cobranca: CobrancaConsulta,
     identificacoesLesoes?: IdentificacaoLesaoRegistrada[],
     identificacoesEstomas?: IdentificacaoEstomaRegistrada[],
+    manifestoAnexos?: ItemManifestoAnexo[],
   ): Promise<ConsultaEnfermagem | null>;
   /** Marca/limpa a pendência de auditoria da assinatura (consulta assinada). */
   marcarAuditoriaAssinatura(clinicaId: string, id: string, pendente: boolean): Promise<void>;
@@ -57,5 +59,6 @@ export interface ConsultaRepository {
   createAnexo(data: Omit<AnexoConsulta, 'id' | 'criadoEm'>): Promise<AnexoConsulta>;
   findAnexo(clinicaId: string, consultaId: string, anexoId: string): Promise<AnexoConsulta | null>;
   listAnexos(clinicaId: string, consultaId: string): Promise<AnexoConsulta[]>;
-  confirmarAnexo(clinicaId: string, consultaId: string, anexoId: string, confirmadoEm: Date): Promise<AnexoConsulta | null>;
+  /** R2a: grava confirmação + URL da cópia verificada, só se ainda não confirmado (senão devolve null). */
+  confirmarAnexo(clinicaId: string, consultaId: string, anexoId: string, dados: { confirmadoEm: Date; url: string }): Promise<AnexoConsulta | null>;
 }

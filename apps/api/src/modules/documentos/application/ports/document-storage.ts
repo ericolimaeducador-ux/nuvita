@@ -24,4 +24,26 @@ export interface DocumentStorage {
   privateUrlForKey(key: string): string;
   /** Remove o objeto (e seu thumbnail, se houver) do storage. Best-effort. */
   deleteObject(privateUrl: string): Promise<void>;
+  /**
+   * Lê o objeto em stream e calcula o SHA-256 dos BYTES gravados (não confia no hash declarado pelo cliente). Devolve
+   * também os primeiros bytes, para conferir o tipo real do arquivo. `undefined` se o objeto não existe; lança se o
+   * storage estiver indisponível ou se o objeto passar de `maxBytes` (a leitura é interrompida).
+   */
+  inspecionarObjeto(privateUrl: string, maxBytes: number): Promise<ObjetoInspecionado | undefined>;
+  /** Copia, servidor a servidor e no mesmo bucket, para uma chave nova; devolve a URL privada da cópia. */
+  copiarObjeto(origemPrivateUrl: string, destinoKey: string): Promise<string>;
+}
+
+export interface ObjetoInspecionado {
+  tamanho: number;
+  sha256: string;
+  /** Primeiros bytes do objeto (até 16), para conferir a assinatura do formato. */
+  inicio: Buffer;
+}
+
+export class ObjetoMaiorQueOLimiteError extends Error {
+  constructor() {
+    super('Objeto maior que o limite de leitura.');
+    this.name = 'ObjetoMaiorQueOLimiteError';
+  }
 }

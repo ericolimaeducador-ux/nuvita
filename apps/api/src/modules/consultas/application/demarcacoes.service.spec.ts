@@ -45,6 +45,14 @@ const conteudo = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+// R2a: bytes iniciais de cada formato (o fake de storage devolve o "arquivo honesto" que foi presignado).
+const MAGIC: Record<string, Buffer> = {
+  'application/pdf': Buffer.from('%PDF-1.7'),
+  'image/png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  'image/jpeg': Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+};
+type EnvioFake = { sha256: string; tamanho: number; inicio: Buffer };
+
 function emMemoria() {
   const lista: Demarcacao[] = [];
   const adendos: AdendoDemarcacao[] = [];
@@ -68,11 +76,11 @@ function emMemoria() {
       Object.assign(x, { conteudo: c, versao: versao + 1 });
       return { ...x };
     },
-    async assinar(clinicaId, id, autorId, versao, assinatura) {
+    async assinar(clinicaId, id, autorId, versao, assinatura, manifestoAnexos) {
       if (repo.aoAssinar) { const f = repo.aoAssinar; repo.aoAssinar = undefined; await f(); }
       const x = lista.find((d) => d.id === id && d.clinicaId === clinicaId && d.realizadaPor === autorId && d.status === StatusDemarcacao.RASCUNHO && d.versao === versao);
       if (!x) return null;
-      Object.assign(x, { status: StatusDemarcacao.ASSINADA, assinatura });
+      Object.assign(x, { status: StatusDemarcacao.ASSINADA, assinatura, ...(manifestoAnexos ? { manifestoAnexos } : {}) });
       return { ...x };
     },
     async marcarAuditoriaAssinatura(clinicaId, id, pendente) {
@@ -106,10 +114,10 @@ function emMemoria() {
     async listAnexos(clinicaId, demarcacaoId) {
       return anexos.filter((x) => x.clinicaId === clinicaId && x.demarcacaoId === demarcacaoId).map((x) => ({ ...x }));
     },
-    async confirmarAnexo(clinicaId, demarcacaoId, anexoId, confirmadoEm) {
-      const a = anexos.find((x) => x.id === anexoId && x.clinicaId === clinicaId && x.demarcacaoId === demarcacaoId);
+    async confirmarAnexo(clinicaId, demarcacaoId, anexoId, dados) {
+      const a = anexos.find((x) => x.id === anexoId && x.clinicaId === clinicaId && x.demarcacaoId === demarcacaoId && x.confirmadoEm == null);
       if (!a) return null;
-      a.confirmadoEm = confirmadoEm;
+      Object.assign(a, { confirmadoEm: dados.confirmadoEm, url: dados.url, hashVerificado: true });
       return { ...a };
     },
   };
@@ -125,9 +133,19 @@ function montar(opts: { classificacoes?: string[]; coren?: string; consentimento
   const consentimento = { vigente: opts.consentimento ?? true };
   const lesoes = { temConsentimentoImagemVigente: jest.fn().mockImplementation(() => Promise.resolve(consentimento.vigente)) };
   const users = { findById: jest.fn().mockResolvedValue({ coren: opts.coren ?? 'COREN-SP 123' }) };
+  const envios = new Map<string, EnvioFake>();
   const storage = {
-    createUploadUrl: jest.fn().mockImplementation(({ key }: { key: string }) => Promise.resolve({ uploadUrl: `https://r2/put/${key}`, privateUrl: `s3://bucket/${key}`, expiresInSeconds: 600 })),
+    createUploadUrl: jest.fn().mockImplementation(({ key, hash, tamanho, mimeType }: { key: string; hash: string; tamanho: number; mimeType: string }) => {
+      envios.set(`s3://bucket/${key}`, { sha256: hash, tamanho, inicio: MAGIC[mimeType] });
+      return Promise.resolve({ uploadUrl: `https://r2/put/${key}`, privateUrl: `s3://bucket/${key}`, expiresInSeconds: 600 });
+    }),
     headObject: jest.fn().mockResolvedValue({ tamanho: 1234, mimeType: 'image/png' }),
+    // R2a: cópia definitiva + leitura dos bytes (padrão: confere com o presign dos testes).
+    copiarObjeto: jest.fn().mockImplementation((origem: string, destino: string) => {
+      envios.set(`s3://bucket/${destino}`, envios.get(origem)!);
+      return Promise.resolve(`s3://bucket/${destino}`);
+    }),
+    inspecionarObjeto: jest.fn().mockImplementation((url: string) => Promise.resolve(envios.get(url))),
     createReadUrl: jest.fn().mockResolvedValue('https://r2/get/assinada'),
   };
   const service = new DemarcacoesService(
@@ -387,5 +405,50 @@ describe('5d — demarcação: fotos com consentimento de imagem vigente (mesmas
     await x.service.criarUploadAnexo(d.id, presign, undefined, AUTOR);
     const { key } = x.storage.createUploadUrl.mock.calls[0][0];
     expect(key).toMatch(new RegExp(`^${CLINICA}/demarcacoes/${d.id}/[0-9a-f-]{36}\\.png$`));
+  });
+});
+
+describe('R2a — integridade das fotos da demarcação', () => {
+  const presign = { mimeType: 'image/png', tamanho: 1234, hash: 'a'.repeat(64) } as PresignAnexoDemarcacaoDto;
+
+  it('confirmação copia para chave definitiva e confere os bytes; a leitura usa a cópia', async () => {
+    const x = montar();
+    const d = await criar(x);
+    const up = await x.service.criarUploadAnexo(d.id, presign, undefined, AUTOR);
+    await x.service.confirmarUploadAnexo(d.id, up.anexo.id, undefined, AUTOR);
+    const destino = x.storage.copiarObjeto.mock.calls[0][1] as string;
+    expect(destino).toMatch(new RegExp(`^${CLINICA}/demarcacoes/${d.id}/final/${up.anexo.id}-[0-9a-f-]{36}\\.png$`));
+    expect(x.m.anexos[0]).toMatchObject({ url: `s3://bucket/${destino}`, hashVerificado: true });
+    await x.service.urlAcessoAnexo(d.id, up.anexo.id, undefined, COLEGA);
+    expect(x.storage.createReadUrl.mock.calls[0][0]).toBe(`s3://bucket/${destino}`);
+  });
+
+  it('SHA-256 diferente -> 422 auditado (DEMARCACAO_ANEXO_RECUSADO), foto não confirmada', async () => {
+    const x = montar();
+    const d = await criar(x);
+    const up = await x.service.criarUploadAnexo(d.id, presign, undefined, AUTOR);
+    x.storage.inspecionarObjeto.mockResolvedValueOnce({ tamanho: 1234, sha256: 'f'.repeat(64), inicio: MAGIC['image/png'] });
+    await expect(x.service.confirmarUploadAnexo(d.id, up.anexo.id, undefined, AUTOR)).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(x.m.anexos[0].confirmadoEm).toBeNull();
+    const ev = x.auditCreate.mock.calls.find((c) => c[0].event === AuditEvent.DEMARCACAO_ANEXO_RECUSADO)![0];
+    expect(ev.metadata).toEqual({ clinicaId: CLINICA, demarcacaoId: d.id, anexoId: up.anexo.id, motivo: 'HASH' });
+  });
+
+  it('assinatura sela o manifesto das fotos confirmadas; adulterar -> FALHA; sem foto, nenhum manifesto', async () => {
+    const x = montar();
+    const d = await criar(x);
+    const up = await x.service.criarUploadAnexo(d.id, presign, undefined, AUTOR);
+    await x.service.confirmarUploadAnexo(d.id, up.anexo.id, undefined, AUTOR);
+    await assinar(x, d.id);
+    const gravada = x.m.lista.find((y) => y.id === d.id)!;
+    expect(gravada.manifestoAnexos).toEqual([{ id: up.anexo.id, hash: 'a'.repeat(64), mimeType: 'image/png', tamanho: 1234 }]);
+    expect((await x.service.obter(d.id, undefined, AUTOR)).integridade).toBe('VALIDA');
+    gravada.manifestoAnexos![0].tamanho = 1;
+    expect((await x.service.obter(d.id, undefined, AUTOR)).integridade).toBe('FALHA');
+
+    const semFoto = await criar(x);
+    await assinar(x, semFoto.id);
+    expect(x.m.lista.find((y) => y.id === semFoto.id)).not.toHaveProperty('manifestoAnexos');
+    expect((await x.service.obter(semFoto.id, undefined, AUTOR)).integridade).toBe('VALIDA');
   });
 });

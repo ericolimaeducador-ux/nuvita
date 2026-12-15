@@ -54,6 +54,7 @@ import type {
   UsuarioAdmin,
   DocumentoEmitido,
   ResumoAcompanhamento,
+  PendenciasPosAssinatura,
 } from '@/types';
 
 // ---------- Auth ----------
@@ -787,6 +788,11 @@ export const consultasApi = {
   /** Gera a cobrança que ficou pendente após a assinatura (idempotente). */
   gerarCobranca: (id: string) =>
     api.post<{ consultaId: string; cobranca: NonNullable<ConsultaEnfermagem['cobranca']> }>(`/consultas/${id}/cobranca`).then((r) => r.data),
+  /** R2b: central de pendências pós-assinatura da clínica (ADMIN recebe só cobrança). */
+  pendencias: () => api.get<PendenciasPosAssinatura>('/consultas/pendencias').then((r) => r.data),
+  /** R2b: regrava a auditoria da assinatura que ficou pendente (idempotente). */
+  regravarAuditoria: (id: string) =>
+    api.post<{ consultaId: string; auditoriaPendente: boolean }>(`/consultas/${id}/auditoria-assinatura`).then((r) => r.data),
   /** Reaplica o desfecho do módulo Ferida nas lesões (idempotente; lesão fechada por outra consulta volta em `conflitos`). */
   aplicarDesfechoLesoes: (id: string) =>
     api
@@ -872,6 +878,9 @@ export const demarcacoesApi = {
   create: (pacienteId: string, conteudo: Partial<ConteudoDemarcacao>) => api.post<Demarcacao>('/demarcacoes', { pacienteId, conteudo }).then((r) => r.data),
   salvar: (id: string, conteudo: Partial<ConteudoDemarcacao>, versao: number) => api.patch<Demarcacao>(`/demarcacoes/${id}`, { conteudo, versao }).then((r) => r.data),
   assinar: (id: string, versao: number) => api.post<Demarcacao>(`/demarcacoes/${id}/assinar`, { versao }).then((r) => r.data),
+  /** R2b: regrava a auditoria da assinatura que ficou pendente (idempotente). */
+  regravarAuditoria: (id: string) =>
+    api.post<{ demarcacaoId: string; auditoriaPendente: boolean }>(`/demarcacoes/${id}/auditoria-assinatura`).then((r) => r.data),
   adendo: (id: string, motivo: string, texto: string) => api.post(`/demarcacoes/${id}/adendos`, { motivo, texto }).then((r) => r.data),
   /** Foto de local demarcado (só JPG/PNG, só com consentimento de imagem vigente — regra da API): presign -> PUT direto -> confirmar. */
   enviarFoto: async (id: string, file: File): Promise<{ id: string }> => {

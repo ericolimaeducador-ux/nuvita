@@ -8,7 +8,8 @@ Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux
 ## Current state (2026-12-15)
 - Stages 1–4, 5a, 5b, 5c, 5d and R1 are DONE and merged into `estomaterapia/integracao` (PRs #18–#25, #27–#36; integracao HEAD 6a46b65 =
   merge of #35). #33 = handoff docs, #34 = mongoose 8.24.7, #36 = mongodb+srv guard + dated audit exception.
-- Stage R2 in progress, one PR per slice. R2a (attachment integrity) on branch `estomaterapia/r2a-anexos-integridade`, PR open (see "Stage R2").
+- Stage R2 in progress, one PR per slice. R2a (attachment integrity) merged (#37, integracao 56d1fdd). R2b (post-signature pending
+  center) on branch `estomaterapia/r2b-pendencias`, PR open (see "Stage R2").
 - `main` contains the new base through the accidental merge #26, with NO deploy. Production = 7520a9b = branch `producao/2026-10-21`.
   NEVER deploy from `main` before Phase 4.
 - Infrastructure target changed on 2026-11-25: Hostinger VPS + Coolify (see INFRASTRUCTURE DECISION). Execution has no date yet; until then
@@ -49,7 +50,8 @@ All PRs below are MERGED into `estomaterapia/integracao` (except #26, which went
 | 5d | 5d — ostomias + Right 9 | PR open, awaiting review. Stoma registry (`estomas`), pre-operative marking (`demarcacoes_estoma`), OSTOMIA module (OT), per-patient commercial-sharing consent + single guard `assertPodeCompartilharComercial`, internal analytics keeps OT patients identified (Erico's decision; Right 9 = external output only) (docs/etapas/ETAPA-5D-OSTOMIAS.md). |
 | #32 | R1 — reliability | External-review fixes + owner decisions A/B/C — see "Stage R1" below. |
 | #33–#36 | docs / security / 5d | #33 handoff docs; #34 mongoose 8.24.0 -> 8.24.7; #35 = 5d merged; #36 mongodb+srv guard (GHSA-qmhq-mh7j-xr7c, exception valid to 2027-03-31). |
-| R2a | R2 — attachment integrity | PR open. See "Stage R2" below. |
+| #37 | R2a — attachment integrity | Server-side hash on a definitive copy + manifest in the seal. See "Stage R2" below. |
+| R2b | R2 — post-signature pending center | PR open. See "Stage R2" below. |
 
 - CLASSIFICATION MEANING (corrected in 5b, confirmed by Erico): IU = incontinência urinária E anal; FA = feridas; OT = ostomias.
   Stage 2 had recorded FA = "incontinência fecal" and OT = "outras áreas" (a deduction). Enum values/data unchanged.
@@ -69,9 +71,9 @@ API entry point, GitHub Actions deploy workflows. Any later mention of them in t
 ## NEXT ACTIONS (in order)
 a) 5d merged (#35). Stage 5e (itemised instruments: OST/DET, SACS, Stoma-QOL, OAI-23) waits for the compendium package (item c).
 b) **Stage R2 — reliability** (one PR per slice; R2a = PR open):
-   - ~~real attachment integrity~~ → R2a;
+   - ~~real attachment integrity~~ → R2a (#37);
+   - ~~post-signature pending center~~ → R2b;
    - protected draft with automatic server-side saving;
-   - post-signature pending center (charge, lesion outcome, audit);
    - consultation completeness policy (clinical decision by Erico);
    - return plan once written in the new system;
    - consent by purpose and version.
@@ -241,3 +243,21 @@ Notes / not done:
 - No new index. Mongo fields added: `manifestoAnexos` (consultas_enfermagem, demarcacoes_estoma), `hashVerificado` (both attachment
   collections). Attachments confirmed before R2a have no `hashVerificado` (none exist outside dev: the integration branch was never deployed).
 - R2 bucket: CopyObject + GetObject need the same R2 token already used for thumbnails (read/write on the bucket). No CORS change (server-side).
+
+### R2b — post-signature pending center
+Signing never fails because of what comes after it, so a signed record can carry: charge `PENDENTE_GERACAO`, lesion/stoma outcome
+`PENDENTE_APLICACAO`, or a pending signature audit (`auditoriaAssinaturaPendente`). Before R2b these only showed when someone opened the
+right consultation. Now:
+- `GET /consultas/pendencias` (`PendenciasService`): signed consultations + signed markings with something pending, OLDEST first, at most
+  200 (`truncado: true` beyond that). Returns NO clinical content: record type, ids, patient name (via `resumoPorIds`), signing date,
+  charge value, pending types and the `acoes` the CALLER can resolve. Audited as `PENDENCIAS_POS_ASSINATURA_LISTADAS` (clinic, total,
+  truncado — no patient ids).
+  - ENFERMEIRO: everything in the clinic. Actions: outcome reapply and audit (any nurse, as the existing routes); charge only if author.
+  - ADMIN / SUPER_ADMIN: ONLY `COBRANCA` items (never learns that a clinical outcome or a marking exists), action = generate charge.
+  - SECRETARIA / PACIENTE: 403.
+- New idempotent routes `POST /consultas/:id/auditoria-assinatura` and `POST /demarcacoes/:id/auditoria-assinatura` (ENFERMEIRO): re-record
+  the signature audit now (event stays in the SIGNER's name, with `regravado` and `lidoPor`). Before, it only happened on the next read.
+- Web: `/pendencias` page + "Pendências" menu item (ENFERMEIRO, ADMIN, SUPER_ADMIN), one button per action, reloads after each action;
+  nurse rows link to the record; ADMIN rows have no link. e2e route matrix and API authorization matrix updated.
+- No new index: the query is clinic-scoped (`{clinicaId, status, $or…}`) and pending records are rare. If it ever gets slow, a
+  `{clinicaId: 1, status: 1}` index covers it (create it manually in Atlas/VPS — autoIndex is dev only).

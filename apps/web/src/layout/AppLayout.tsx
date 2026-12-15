@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   LayoutDashboard, Users, Calendar, Bell,
-  Video, Building2, LogOut, ChevronLeft, ChevronRight, Shield, Brain, Wallet, BarChart3, LifeBuoy, Workflow, Package, UserPlus,
+  Video, Building2, LogOut, ChevronLeft, ChevronRight, Shield, Brain, Wallet, BarChart3, LifeBuoy, Workflow, Package, UserPlus, ListChecks,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -25,6 +25,8 @@ const navItems: { to: string; icon: React.ElementType; label: string; modulo: Mo
   { to: '/captacao-pacientes', icon: UserPlus, label: 'Captação', modulo: Modulo.PACIENTES },
   { to: '/atendimento-psicologico', icon: Brain, label: 'Atend. Psicológico', modulo: Modulo.ATENDIMENTO_PSICOLOGICO },
   { to: '/financeiro-pacientes', icon: Wallet, label: 'Financeiro', modulo: Modulo.PACIENTES },
+  // R2b: central de pendências pós-assinatura (ENFERMEIRO vê tudo; ADMIN só cobrança — regra da API).
+  { to: '/pendencias', icon: ListChecks, label: 'Pendências', modulo: Modulo.PACIENTES, roles: [Papel.ENFERMEIRO, Papel.ADMIN, Papel.SUPER_ADMIN] },
   { to: '/agenda', icon: Calendar, label: 'Agenda', modulo: Modulo.AGENDA },
   { to: '/notificacoes', icon: Bell, label: 'Notificações', modulo: Modulo.NOTIFICACOES },
   { to: '/telemedicina', icon: Video, label: 'Telemedicina', modulo: Modulo.TELEMEDICINA },

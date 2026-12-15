@@ -9,6 +9,7 @@ import { JwtAuthGuard } from '../../auth/presentation/guards/jwt-auth.guard';
 import { RolesGuard } from '../../auth/presentation/guards/roles.guard';
 import { TenantRequiredGuard } from '../../../common/tenancy/tenant-required.guard';
 import { ConsultaRequestContext, ConsultasService } from '../application/consultas.service';
+import { PendenciasService } from '../application/pendencias.service';
 import {
   AssinarConsultaDto,
   CreateAdendoConsultaDto,
@@ -25,7 +26,10 @@ import {
 @UseGuards(JwtAuthGuard, AuthGatesGuard, TenantRequiredGuard, RolesGuard)
 @Roles(Papel.ENFERMEIRO)
 export class ConsultasController {
-  constructor(private readonly service: ConsultasService) {}
+  constructor(
+    private readonly service: ConsultasService,
+    private readonly pendencias: PendenciasService,
+  ) {}
 
   @Post()
   criar(@Body() dto: CreateConsultaDto, @CurrentUser() user: AuthTokenPayload, @Req() request: Request) {
@@ -35,6 +39,14 @@ export class ConsultasController {
   @Get()
   listar(@Query() query: ListConsultasQueryDto, @CurrentUser() user: AuthTokenPayload, @Req() request: Request) {
     return this.service.listarPorPaciente(query, this.contexto(request, user));
+  }
+
+  // R2b: central de pendências pós-assinatura (sem conteúdo clínico). ADMIN vê só cobrança — regra no serviço.
+  // Declarada ANTES de ':id' para não ser capturada como id.
+  @Get('pendencias')
+  @Roles(Papel.ENFERMEIRO, Papel.ADMIN)
+  listarPendencias(@Query('clinicaId') clinicaId: string | undefined, @CurrentUser() user: AuthTokenPayload, @Req() request: Request) {
+    return this.pendencias.listar(clinicaId, this.contexto(request, user));
   }
 
   @Get(':id')
@@ -94,6 +106,17 @@ export class ConsultasController {
     @Req() request: Request,
   ) {
     return this.service.aplicarDesfechoEstomas(id, clinicaId, this.contexto(request, user));
+  }
+
+  // R2b: regrava a auditoria da assinatura pendente (idempotente; o evento segue em nome de quem assinou).
+  @Post(':id/auditoria-assinatura')
+  regravarAuditoria(
+    @Param('id') id: string,
+    @Query('clinicaId') clinicaId: string | undefined,
+    @CurrentUser() user: AuthTokenPayload,
+    @Req() request: Request,
+  ) {
+    return this.service.regravarAuditoriaAssinatura(id, clinicaId, this.contexto(request, user));
   }
 
   @Post(':id/adendos')

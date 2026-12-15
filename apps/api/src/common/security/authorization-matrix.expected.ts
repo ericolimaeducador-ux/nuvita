@@ -111,6 +111,10 @@ export const MATRIZ_API: Record<string, string> = {
   // etapa 5c: reaplicar o desfecho do módulo Ferida nas lesões (consulta assinada; idempotente; sem conteúdo clínico)
   'POST /consultas/:id/lesoes/aplicar-desfecho': 'E',
   'POST /consultas/:id/estomas/aplicar-desfecho': 'E',
+  // R2b: central de pendências pós-assinatura (sem conteúdo clínico; ADMIN vê só cobrança — regra no serviço) e regravar
+  // a auditoria pendente da assinatura (idempotente).
+  'GET /consultas/pendencias': 'AE',
+  'POST /consultas/:id/auditoria-assinatura': 'E',
   // anexos da consulta (etapa 5b): conteúdo clínico — enviar/confirmar só o autor em rascunho, ler = quem lê a consulta (regra no serviço)
   'POST /consultas/:id/anexos/presign-upload': 'E',
   'POST /consultas/:id/anexos/:anexoId/confirmar-upload': 'E',
@@ -139,6 +143,7 @@ export const MATRIZ_API: Record<string, string> = {
   'PATCH /demarcacoes/:id': 'E',
   'POST /demarcacoes/:id/assinar': 'E',
   'POST /demarcacoes/:id/adendos': 'E',
+  'POST /demarcacoes/:id/auditoria-assinatura': 'E',
   'POST /demarcacoes/:id/anexos/presign-upload': 'E',
   'POST /demarcacoes/:id/anexos/:anexoId/confirmar-upload': 'E',
   'GET /demarcacoes/:id/anexos': 'E',

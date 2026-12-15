@@ -7,6 +7,8 @@ export interface DemarcacaoRepository {
   create(data: NovaDemarcacao): Promise<Demarcacao>;
   findById(clinicaId: string, id: string): Promise<Demarcacao | null>;
   listByPaciente(clinicaId: string, pacienteId: string): Promise<Demarcacao[]>;
+  /** R2b: demarcações assinadas cuja auditoria da assinatura ficou pendente, mais antigas primeiro. */
+  listarComAuditoriaPendente(clinicaId: string, limite: number): Promise<Demarcacao[]>;
   /** Só RASCUNHO, só do autor e só na VERSÃO esperada; incrementa a versão. null = assinada ou alterada em outra tela. */
   updateRascunho(clinicaId: string, id: string, autorId: string, versaoEsperada: number, conteudo: ConteudoDemarcacao): Promise<Demarcacao | null>;
   /** Assinatura condicional (trava): só RASCUNHO do autor NA VERSÃO selada vira ASSINADA. */

@@ -17,6 +17,8 @@ const ROTAS: Array<[string, string, Papel[]]> = [
   ['/fluxo-clinico', '/fluxo-clinico', ['SUPER_ADMIN', 'ADMIN', 'ENFERMEIRO', 'SECRETARIA']],
   ['/captacao-pacientes', '/captacao-pacientes', ['SUPER_ADMIN', 'ADMIN', 'ENFERMEIRO', 'SECRETARIA']],
   ['/financeiro-pacientes', '/financeiro-pacientes', ['SUPER_ADMIN', 'ADMIN', 'ENFERMEIRO', 'SECRETARIA']],
+  // R2b: central de pendências pós-assinatura (sem conteúdo clínico; ADMIN só cobranças — regra da API)
+  ['/pendencias', '/pendencias', ['SUPER_ADMIN', 'ADMIN', 'ENFERMEIRO']],
   // documentos clínicos e impressão do prontuário: PRIVATIVOS do enfermeiro
   ['/pacientes/:id/prontuario/:prontuarioId/imprimir', '/pacientes/p1/prontuario/r1/imprimir', ['ENFERMEIRO']],
   ['/pacientes/:id/documentos/atestado', '/pacientes/p1/documentos/atestado', ['ENFERMEIRO']],

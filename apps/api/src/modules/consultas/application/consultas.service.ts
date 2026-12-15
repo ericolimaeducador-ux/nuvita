@@ -465,6 +465,20 @@ export class ConsultasService {
     }
   }
 
+  /**
+   * R2b: regrava agora a auditoria da assinatura que ficou pendente (idempotente). Qualquer enfermeiro da clínica pode
+   * acionar — o evento continua em nome de quem ASSINOU (com `regravado` e `lidoPor`). Não devolve conteúdo clínico.
+   */
+  async regravarAuditoriaAssinatura(id: string, clinicaIdQuery: string | undefined, context: ConsultaRequestContext): Promise<{ consultaId: string; auditoriaPendente: boolean }> {
+    this.assertEnfermeiro(context.user);
+    const clinicaId = resolveTenantClinicaId(context.user, clinicaIdQuery);
+    const consulta = await this.obterOuFalhar(clinicaId, id);
+    if (consulta.status !== StatusConsulta.ASSINADA) throw new ConflictException('So consulta assinada tem auditoria de assinatura.');
+    await this.regravarAuditoriaPendente(consulta, context);
+    const atual = await this.obterOuFalhar(clinicaId, id);
+    return { consultaId: id, auditoriaPendente: atual.auditoriaAssinaturaPendente === true };
+  }
+
   // ---------------- adendos (só o autor, só depois de assinar) ----------------
 
   async criarAdendo(id: string, dto: CreateAdendoConsultaDto, clinicaIdQuery: string | undefined, context: ConsultaRequestContext): Promise<AdendoConsulta> {

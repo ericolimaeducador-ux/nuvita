@@ -94,6 +94,19 @@ function consultasEmMemoria() {
     async listByPaciente(clinicaId, pacienteId) {
       return consultas.filter((c) => c.clinicaId === clinicaId && c.pacienteId === pacienteId).map((c) => ({ ...c }));
     },
+    async listarComPendencia(clinicaId, apenasCobranca, limite) {
+      const cobranca = (c: ConsultaEnfermagem) => c.cobranca?.status === StatusCobrancaConsulta.PENDENTE_GERACAO;
+      return consultas
+        .filter((c) => c.clinicaId === clinicaId && c.status === StatusConsulta.ASSINADA)
+        .filter((c) =>
+          apenasCobranca
+            ? cobranca(c)
+            : cobranca(c) || c.desfechoLesoesStatus === 'PENDENTE_APLICACAO' || c.desfechoEstomasStatus === 'PENDENTE_APLICACAO' || c.auditoriaAssinaturaPendente === true,
+        )
+        .sort((a, b) => (a.assinatura?.dataAssinatura.getTime() ?? 0) - (b.assinatura?.dataAssinatura.getTime() ?? 0))
+        .slice(0, limite)
+        .map((c) => ({ ...c }));
+    },
     async updateRascunho(clinicaId, id, autorId, versao, conteudo) {
       const c = consultas.find((x) => x.id === id && x.clinicaId === clinicaId && x.enfermeiroId === autorId && x.status === StatusConsulta.RASCUNHO && x.versao === versao);
       if (!c) return null;
@@ -2039,5 +2052,36 @@ describe('R2a — formatoConfere e manifestoAnexos', () => {
       { id: 'b', hash: base.hash, mimeType: 'image/png', tamanho: 1 },
     ]);
     expect(manifestoAnexos([{ ...base, id: 'c', confirmadoEm: null }])).toBeUndefined();
+  });
+});
+
+describe('R2b — regravar a auditoria pendente da assinatura (rota da central)', () => {
+  it('qualquer enfermeiro da clínica regrava; o evento segue em nome de quem assinou; idempotente', async () => {
+    const m = montar();
+    m.auditCreate.mockImplementation((e: { event: string }) =>
+      e.event === AuditEvent.CONSULTA_ENFERMAGEM_SIGNED && !m.c.consultas[0].auditoriaAssinaturaPendente ? Promise.reject(new Error('indisponivel')) : Promise.resolve(undefined),
+    );
+    const c = await m.service.criar(dtoBase(), AUTOR);
+    await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR);
+    expect(m.c.consultas[0].auditoriaAssinaturaPendente).toBe(true);
+
+    await expect(m.service.regravarAuditoriaAssinatura(c.id, undefined, COLEGA)).resolves.toEqual({ consultaId: c.id, auditoriaPendente: false });
+    const ev = m.auditCreate.mock.calls.filter((x) => x[0].event === AuditEvent.CONSULTA_ENFERMAGEM_SIGNED).pop()![0];
+    expect(ev.userId).toBe(AUTOR.user.sub);
+    expect(ev.metadata).toMatchObject({ regravado: true, lidoPor: COLEGA.user.sub });
+
+    const antes = m.auditCreate.mock.calls.length;
+    await expect(m.service.regravarAuditoriaAssinatura(c.id, undefined, COLEGA)).resolves.toEqual({ consultaId: c.id, auditoriaPendente: false });
+    expect(m.auditCreate.mock.calls.length).toBe(antes);
+  });
+
+  it('auditoria ainda indisponível -> continua pendente (200, auditoriaPendente: true); rascunho -> 409; não enfermeiro -> 403', async () => {
+    const m = montar();
+    m.auditCreate.mockImplementation((e: { event: string }) => (e.event === AuditEvent.CONSULTA_ENFERMAGEM_SIGNED ? Promise.reject(new Error('fora')) : Promise.resolve(undefined)));
+    const c = await m.service.criar(dtoBase(), AUTOR);
+    await expect(m.service.regravarAuditoriaAssinatura(c.id, undefined, AUTOR)).rejects.toBeInstanceOf(ConflictException);
+    await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR);
+    await expect(m.service.regravarAuditoriaAssinatura(c.id, undefined, AUTOR)).resolves.toEqual({ consultaId: c.id, auditoriaPendente: true });
+    await expect(m.service.regravarAuditoriaAssinatura(c.id, undefined, ADMIN)).rejects.toBeInstanceOf(ForbiddenException);
   });
 });

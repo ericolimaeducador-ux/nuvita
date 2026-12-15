@@ -15,6 +15,7 @@ import { LesoesService } from './application/lesoes.service';
 import { LESAO_REPOSITORY, ESTOMA_REPOSITORY, DEMARCACAO_REPOSITORY } from './consultas.constants';
 import { EstomasService } from './application/estomas.service';
 import { DemarcacoesService } from './application/demarcacoes.service';
+import { PendenciasService } from './application/pendencias.service';
 import { EstomaMongoRepository } from './infrastructure/mongo/estoma-mongo.repository';
 import { DemarcacaoMongoRepository } from './infrastructure/mongo/demarcacao-mongo.repository';
 import { EstomaMongo, EstomaSchema } from './infrastructure/mongo/estoma.schema';
@@ -74,6 +75,7 @@ import { ConsultasController } from './presentation/consultas.controller';
     LesoesService,
     EstomasService,
     DemarcacoesService,
+    PendenciasService,
     JwtAuthGuard,
     RolesGuard,
     // Módulos da Avaliação com conteúdo: IU e incontinência anal (5b), ferida (5c). Ostomia (5d).

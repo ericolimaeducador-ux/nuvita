@@ -57,6 +57,17 @@ export class DemarcacoesController {
     return this.service.assinar(id, dto, clinicaId, contexto(request, user));
   }
 
+  // R2b: regrava a auditoria da assinatura pendente (idempotente; sem conteúdo clínico).
+  @Post(':id/auditoria-assinatura')
+  regravarAuditoria(
+    @Param('id') id: string,
+    @Query('clinicaId') clinicaId: string | undefined,
+    @CurrentUser() user: AuthTokenPayload,
+    @Req() request: Request,
+  ) {
+    return this.service.regravarAuditoriaAssinatura(id, clinicaId, contexto(request, user));
+  }
+
   @Post(':id/adendos')
   adendo(
     @Param('id') id: string,

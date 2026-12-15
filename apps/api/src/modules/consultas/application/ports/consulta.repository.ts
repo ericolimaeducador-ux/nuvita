@@ -25,6 +25,11 @@ export interface ConsultaRepository {
   findById(clinicaId: string, id: string): Promise<ConsultaEnfermagem | null>;
   listByPaciente(clinicaId: string, pacienteId: string): Promise<ConsultaEnfermagem[]>;
   /**
+   * R2b: consultas ASSINADAS com pendência pós-assinatura (cobrança PENDENTE_GERACAO, desfecho de lesões/estomas
+   * PENDENTE_APLICACAO ou auditoria da assinatura pendente), mais antigas primeiro. `apenasCobranca` = só cobrança.
+   */
+  listarComPendencia(clinicaId: string, apenasCobranca: boolean, limite: number): Promise<ConsultaEnfermagem[]>;
+  /**
    * Só RASCUNHO, só do autor e só na VERSÃO esperada (condicional); incrementa a versão. null = assinada no meio do
    * caminho ou alterada em outra tela (nada é sobrescrito).
    */

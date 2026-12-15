@@ -16,6 +16,7 @@ import { CaptacaoPage } from '@/pages/CaptacaoPage';
 import { FinanceiroPacientesPage } from '@/pages/FinanceiroPacientesPage';
 import { ConsultaEnfermagemPage } from '@/pages/ConsultaEnfermagemPage';
 import { DemarcacaoPage } from '@/pages/DemarcacaoPage';
+import { PendenciasPage } from '@/pages/PendenciasPage';
 import { CaptacaoPacientesPage } from '@/pages/CaptacaoPacientesPage';
 import { AgendaPage } from '@/pages/AgendaPage';
 import { ProntuariosPage } from '@/pages/ProntuariosPage';
@@ -93,6 +94,10 @@ export function AppRoutes() {
               <Route path="/pacientes/:id/consultas/:consultaId" element={<ConsultaEnfermagemPage />} />
               {/* Demarcação pré-operatória (5d): conteúdo clínico, só enfermeiro (mesma regra da consulta). */}
               <Route path="/pacientes/:id/demarcacoes/:demarcacaoId" element={<DemarcacaoPage />} />
+            </Route>
+            {/* R2b: central de pendências pós-assinatura. Sem conteúdo clínico; ADMIN recebe só cobranças (regra da API). */}
+            <Route element={<ProtectedRoute roles={[Papel.ENFERMEIRO, Papel.ADMIN, Papel.SUPER_ADMIN]} modulo={Modulo.PACIENTES} />}>
+              <Route path="/pendencias" element={<PendenciasPage />} />
             </Route>
             <Route element={<ProtectedRoute modulo={Modulo.AGENDA} />}>
               <Route path="/agenda" element={<AgendaPage />} />

@@ -70,6 +70,12 @@ function emMemoria() {
     async listByPaciente(clinicaId, pacienteId) {
       return lista.filter((d) => d.clinicaId === clinicaId && d.pacienteId === pacienteId).map((d) => ({ ...d }));
     },
+    async listarComAuditoriaPendente(clinicaId, limite) {
+      return lista
+        .filter((d) => d.clinicaId === clinicaId && d.status === StatusDemarcacao.ASSINADA && d.auditoriaAssinaturaPendente === true)
+        .slice(0, limite)
+        .map((d) => ({ ...d }));
+    },
     async updateRascunho(clinicaId, id, autorId, versao, c) {
       const x = lista.find((d) => d.id === id && d.clinicaId === clinicaId && d.realizadaPor === autorId && d.status === StatusDemarcacao.RASCUNHO && d.versao === versao);
       if (!x) return null;
@@ -450,5 +456,21 @@ describe('R2a — integridade das fotos da demarcação', () => {
     await assinar(x, semFoto.id);
     expect(x.m.lista.find((y) => y.id === semFoto.id)).not.toHaveProperty('manifestoAnexos');
     expect((await x.service.obter(semFoto.id, undefined, AUTOR)).integridade).toBe('VALIDA');
+  });
+});
+
+describe('R2b — regravar a auditoria pendente da demarcação', () => {
+  it('colega regrava (evento em nome de quem assinou), idempotente; rascunho -> 409; ADMIN -> 403', async () => {
+    const x = montar();
+    const d = await criar(x);
+    await expect(x.service.regravarAuditoriaAssinatura(d.id, undefined, AUTOR)).rejects.toBeInstanceOf(ConflictException);
+    x.auditCreate.mockImplementation((e: { event: string }) => (e.event === AuditEvent.DEMARCACAO_SIGNED ? Promise.reject(new Error('fora')) : Promise.resolve(undefined)));
+    await assinar(x, d.id);
+    await expect(x.service.regravarAuditoriaAssinatura(d.id, undefined, COLEGA)).resolves.toEqual({ demarcacaoId: d.id, auditoriaPendente: true });
+    x.auditCreate.mockResolvedValue(undefined);
+    await expect(x.service.regravarAuditoriaAssinatura(d.id, undefined, COLEGA)).resolves.toEqual({ demarcacaoId: d.id, auditoriaPendente: false });
+    const ev = x.auditCreate.mock.calls.filter((c) => c[0].event === AuditEvent.DEMARCACAO_SIGNED).pop()![0];
+    expect(ev).toMatchObject({ userId: AUTOR.user.sub, metadata: { regravado: true, lidoPor: COLEGA.user.sub } });
+    await expect(x.service.regravarAuditoriaAssinatura(d.id, undefined, ADMIN)).rejects.toBeInstanceOf(ForbiddenException);
   });
 });

@@ -44,6 +44,15 @@ export class DemarcacaoMongoRepository implements DemarcacaoRepository {
     return docs.map((d) => this.toEntity(d));
   }
 
+  async listarComAuditoriaPendente(clinicaId: string, limite: number): Promise<Demarcacao[]> {
+    const docs = await this.model
+      .find({ clinicaId, status: StatusDemarcacao.ASSINADA, auditoriaAssinaturaPendente: true })
+      .sort({ 'assinatura.dataAssinatura': 1, _id: 1 })
+      .limit(limite)
+      .lean();
+    return docs.map((d) => this.toEntity(d));
+  }
+
   async updateRascunho(clinicaId: string, id: string, autorId: string, versaoEsperada: number, conteudo: ConteudoDemarcacao): Promise<Demarcacao | null> {
     if (!isValidObjectId(id)) return null;
     const doc = await this.model

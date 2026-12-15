@@ -1461,3 +1461,23 @@ export interface ConsentimentoComercial {
   revogadoEm: string | null;
   revogadoPor: string | null;
 }
+
+// R2b — central de pendências pós-assinatura (GET /consultas/pendencias). Sem conteúdo clínico.
+export type TipoPendenciaPosAssinatura = 'COBRANCA' | 'DESFECHO_LESOES' | 'DESFECHO_ESTOMAS' | 'AUDITORIA';
+export interface ItemPendenciaPosAssinatura {
+  tipo: 'CONSULTA' | 'DEMARCACAO';
+  id: string;
+  pacienteId: string;
+  pacienteNome?: string;
+  autorId: string;
+  souAutor: boolean;
+  assinadaEm: string | null;
+  pendencias: TipoPendenciaPosAssinatura[];
+  /** O que QUEM ESTÁ LOGADO pode resolver por aqui. */
+  acoes: TipoPendenciaPosAssinatura[];
+  valorCobrancaCentavos?: number;
+}
+export interface PendenciasPosAssinatura {
+  itens: ItemPendenciaPosAssinatura[];
+  truncado: boolean;
+}

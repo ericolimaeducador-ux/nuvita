@@ -10,6 +10,7 @@ import {
   IdentificacaoEstomaRegistrada,
   IdentificacaoLesaoRegistrada,
   ItemManifestoAnexo,
+  StatusCobrancaConsulta,
   StatusConsulta,
   StatusDesfechoEstomas,
   StatusDesfechoLesoes,
@@ -45,6 +46,24 @@ export class ConsultaMongoRepository implements ConsultaRepository {
 
   async listByPaciente(clinicaId: string, pacienteId: string): Promise<ConsultaEnfermagem[]> {
     const docs = await this.model.find({ clinicaId, pacienteId }).sort({ criadoEm: 1, _id: 1 }).lean();
+    return docs.map((d) => this.toEntity(d));
+  }
+
+  async listarComPendencia(clinicaId: string, apenasCobranca: boolean, limite: number): Promise<ConsultaEnfermagem[]> {
+    const cobranca = { 'cobranca.status': StatusCobrancaConsulta.PENDENTE_GERACAO };
+    const filtro = apenasCobranca
+      ? { clinicaId, status: StatusConsulta.ASSINADA, ...cobranca }
+      : {
+          clinicaId,
+          status: StatusConsulta.ASSINADA,
+          $or: [
+            cobranca,
+            { desfechoLesoesStatus: StatusDesfechoLesoes.PENDENTE_APLICACAO },
+            { desfechoEstomasStatus: StatusDesfechoEstomas.PENDENTE_APLICACAO },
+            { auditoriaAssinaturaPendente: true },
+          ],
+        };
+    const docs = await this.model.find(filtro).sort({ 'assinatura.dataAssinatura': 1, _id: 1 }).limit(limite).lean();
     return docs.map((d) => this.toEntity(d));
   }
 

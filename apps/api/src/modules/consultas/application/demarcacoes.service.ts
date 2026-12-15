@@ -152,6 +152,17 @@ export class DemarcacoesService {
 
   // ---------------- adendo (só o autor, só depois de assinar) ----------------
 
+  /** R2b: regrava a auditoria da assinatura pendente (idempotente; mesmo contrato da consulta; sem conteúdo clínico). */
+  async regravarAuditoriaAssinatura(id: string, clinicaIdQuery: string | undefined, context: DemarcacaoRequestContext): Promise<{ demarcacaoId: string; auditoriaPendente: boolean }> {
+    this.assertEnfermeiro(context.user);
+    const clinicaId = resolveTenantClinicaId(context.user, clinicaIdQuery);
+    const demarcacao = await this.obterOuFalhar(clinicaId, id);
+    if (demarcacao.status !== StatusDemarcacao.ASSINADA) throw new ConflictException('So demarcacao assinada tem auditoria de assinatura.');
+    await this.regravarAuditoriaPendente(demarcacao, context);
+    const atual = await this.obterOuFalhar(clinicaId, id);
+    return { demarcacaoId: id, auditoriaPendente: atual.auditoriaAssinaturaPendente === true };
+  }
+
   async criarAdendo(id: string, dto: CreateAdendoDemarcacaoDto, clinicaIdQuery: string | undefined, context: DemarcacaoRequestContext): Promise<AdendoDemarcacao> {
     this.assertEnfermeiro(context.user);
     const clinicaId = resolveTenantClinicaId(context.user, clinicaIdQuery);

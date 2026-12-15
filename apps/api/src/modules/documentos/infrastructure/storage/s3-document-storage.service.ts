@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
@@ -8,11 +9,14 @@ import {
 } from '@aws-sdk/client-s3';
 import { AppConfigService } from '../../../../common/security/config.service';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createHash } from 'crypto';
 import { Readable } from 'stream';
 import { DOCUMENT_ACCESS_URL_TTL_SECONDS } from '../../documentos.constants';
 import { Documento } from '../../domain/documento.entity';
 import {
   DocumentStorage,
+  ObjetoInspecionado,
+  ObjetoMaiorQueOLimiteError,
   PresignedUploadInput,
   PresignedUploadOutput,
 } from '../../application/ports/document-storage';
@@ -135,6 +139,49 @@ export class S3DocumentStorageService implements DocumentStorage {
       this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key })),
       this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: `${key}.thumb.jpg` })),
     ]);
+  }
+
+  async inspecionarObjeto(privateUrl: string, maxBytes: number): Promise<ObjetoInspecionado | undefined> {
+    let object;
+    try {
+      object = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.keyFromPrivateUrl(privateUrl) }));
+    } catch (error) {
+      const e = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (e.name === 'NoSuchKey' || e.name === 'NotFound' || e.$metadata?.httpStatusCode === 404) return undefined;
+      throw error;
+    }
+    const hash = createHash('sha256');
+    const inicio: Buffer[] = [];
+    let inicioBytes = 0;
+    let tamanho = 0;
+    const stream = object.Body as Readable;
+    for await (const chunk of stream) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      tamanho += buf.length;
+      if (tamanho > maxBytes) {
+        stream.destroy();
+        throw new ObjetoMaiorQueOLimiteError();
+      }
+      if (inicioBytes < 16) {
+        inicio.push(buf.subarray(0, 16 - inicioBytes));
+        inicioBytes += Math.min(buf.length, 16 - inicioBytes);
+      }
+      hash.update(buf);
+    }
+    return { tamanho, sha256: hash.digest('hex'), inicio: Buffer.concat(inicio) };
+  }
+
+  async copiarObjeto(origemPrivateUrl: string, destinoKey: string): Promise<string> {
+    const origemKey = this.keyFromPrivateUrl(origemPrivateUrl);
+    await this.client.send(
+      new CopyObjectCommand({
+        Bucket: this.bucket,
+        Key: destinoKey,
+        CopySource: `${this.bucket}/${origemKey.split('/').map(encodeURIComponent).join('/')}`,
+        MetadataDirective: 'COPY',
+      }),
+    );
+    return this.privateUrl(destinoKey);
   }
 
   privateUrlForKey(key: string): string {

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { IsInt, IsString, Min } from 'class-validator';
 import { validate } from 'class-validator';
@@ -45,6 +45,8 @@ import { MAX_DOCUMENT_SIZE_BYTES } from '../../documentos/documentos.constants';
 import { ConsultaMongoRepository } from '../infrastructure/mongo/consulta-mongo.repository';
 import { ConsultasController } from '../presentation/consultas.controller';
 import { ConsultaRequestContext, ConsultasService } from './consultas.service';
+import { formatoConfere, manifestoAnexos } from './integridade-anexo';
+import { ObjetoMaiorQueOLimiteError } from '../../documentos/application/ports/document-storage';
 import { ConsultaRepository } from './ports/consulta.repository';
 import { LesaoRepository } from './ports/lesao.repository';
 import { LesoesService } from './lesoes.service';
@@ -104,12 +106,12 @@ function consultasEmMemoria() {
       if (pendente) c.auditoriaAssinaturaPendente = true;
       else delete c.auditoriaAssinaturaPendente;
     },
-    async assinar(clinicaId, id, autorId, versao, assinatura, cobranca, identificacoesLesoes, identificacoesEstomas) {
+    async assinar(clinicaId, id, autorId, versao, assinatura, cobranca, identificacoesLesoes, identificacoesEstomas, manifestoAnexos) {
       // R1: simula outra tela salvando ENTRE a leitura e a gravação condicional da assinatura.
       if (repo.aoAssinar) { const f = repo.aoAssinar; repo.aoAssinar = undefined; await f(); }
       const c = consultas.find((x) => x.id === id && x.clinicaId === clinicaId && x.enfermeiroId === autorId && x.status === StatusConsulta.RASCUNHO && x.versao === versao);
       if (!c) return null;
-      Object.assign(c, { status: StatusConsulta.ASSINADA, assinatura, cobranca, ...(identificacoesLesoes ? { identificacoesLesoes } : {}), ...(identificacoesEstomas ? { identificacoesEstomas } : {}) });
+      Object.assign(c, { status: StatusConsulta.ASSINADA, assinatura, cobranca, ...(identificacoesLesoes ? { identificacoesLesoes } : {}), ...(identificacoesEstomas ? { identificacoesEstomas } : {}), ...(manifestoAnexos ? { manifestoAnexos } : {}) });
       return { ...c };
     },
     async atualizarCobranca(clinicaId, id, cobranca) {
@@ -150,10 +152,10 @@ function consultasEmMemoria() {
     async listAnexos(clinicaId, consultaId) {
       return anexos.filter((x) => x.clinicaId === clinicaId && x.consultaId === consultaId).map((x) => ({ ...x }));
     },
-    async confirmarAnexo(clinicaId, consultaId, anexoId, confirmadoEm) {
-      const a = anexos.find((x) => x.id === anexoId && x.clinicaId === clinicaId && x.consultaId === consultaId);
+    async confirmarAnexo(clinicaId, consultaId, anexoId, dados) {
+      const a = anexos.find((x) => x.id === anexoId && x.clinicaId === clinicaId && x.consultaId === consultaId && x.confirmadoEm == null);
       if (!a) return null;
-      a.confirmadoEm = confirmadoEm;
+      Object.assign(a, { confirmadoEm: dados.confirmadoEm, url: dados.url, hashVerificado: true });
       return { ...a };
     },
     async createAdendo(data) {
@@ -359,10 +361,27 @@ function assinarAtual(m: Montado, id: string, dto: Pick<AssinarConsultaDto, 'cob
   return m.service.assinar(id, { ...dto, versao: versaoDe(m, id) } as AssinarConsultaDto, clinicaId, quem);
 }
 
+// R2a: bytes iniciais de cada formato (o fake de storage devolve o "arquivo honesto" que foi presignado).
+const MAGIC: Record<string, Buffer> = {
+  'application/pdf': Buffer.from('%PDF-1.7'),
+  'image/png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  'image/jpeg': Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+};
+type EnvioFake = { sha256: string; tamanho: number; inicio: Buffer };
 function storageFake() {
+  const envios = new Map<string, EnvioFake>();
   return {
-    createUploadUrl: jest.fn().mockImplementation(({ key }: { key: string }) => Promise.resolve({ uploadUrl: `https://r2/put/${key}`, privateUrl: `s3://bucket/${key}`, expiresInSeconds: 600 })),
+    createUploadUrl: jest.fn().mockImplementation(({ key, hash, tamanho, mimeType }: { key: string; hash: string; tamanho: number; mimeType: string }) => {
+      envios.set(`s3://bucket/${key}`, { sha256: hash, tamanho, inicio: MAGIC[mimeType] });
+      return Promise.resolve({ uploadUrl: `https://r2/put/${key}`, privateUrl: `s3://bucket/${key}`, expiresInSeconds: 600 });
+    }),
     headObject: jest.fn().mockResolvedValue({ tamanho: 1234, mimeType: 'image/png' }),
+    // R2a: cópia definitiva + leitura dos bytes (padrão: confere com o presign dos testes).
+    copiarObjeto: jest.fn().mockImplementation((origem: string, destino: string) => {
+      envios.set(`s3://bucket/${destino}`, envios.get(origem)!);
+      return Promise.resolve(`s3://bucket/${destino}`);
+    }),
+    inspecionarObjeto: jest.fn().mockImplementation((url: string) => Promise.resolve(envios.get(url))),
     createReadUrl: jest.fn().mockResolvedValue('https://r2/get/assinada'),
   };
 }
@@ -1871,5 +1890,154 @@ describe('5d — desfecho aplicado na ASSINATURA, snapshot e trava', () => {
     await assinarComDesfecho(m, e1.id, { situacao: 'REVERTIDO' });
     const lista = await m.estomasService.listar({ pacienteId: PACIENTE }, AUTOR);
     expect(lista.map((x) => [x.numero, x.status])).toEqual([[2, 'ATIVO'], [1, 'REVERTIDO']]);
+  });
+});
+
+// ======================================================================================================================
+// R2a — integridade dos anexos: hash recalculado no servidor, cópia definitiva sem URL de envio, manifesto no selo.
+// ======================================================================================================================
+describe('R2a — integridade dos anexos da consulta', () => {
+  const presign = { mimeType: 'image/png' as const, tamanho: 1234, hash: 'A'.repeat(64) };
+
+  async function enviado(storageOpt?: ReturnType<typeof storageFake>) {
+    const storage = storageOpt ?? storageFake();
+    const m = montar({ storage });
+    const c = await m.service.criar(dtoBase(), AUTOR);
+    const up = await m.service.criarUploadAnexo(c.id, presign, undefined, AUTOR);
+    return { m, c, up, storage };
+  }
+  const recusa = (m: ReturnType<typeof montar>) => m.auditCreate.mock.calls.filter((x) => x[0].event === AuditEvent.CONSULTA_ANEXO_RECUSADO).map((x) => x[0].metadata);
+
+  it('confirmar COPIA para chave definitiva (sem URL de envio) e lê os bytes DA CÓPIA; o anexo passa a apontar para ela', async () => {
+    const { m, c, up, storage } = await enviado();
+    const chaveEnvio = storage.createUploadUrl.mock.calls[0][0].key as string;
+    const conf = await m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR);
+
+    const [origem, destino] = storage.copiarObjeto.mock.calls[0];
+    expect(origem).toBe(`s3://bucket/${chaveEnvio}`);
+    expect(destino).toMatch(new RegExp(`^${CLINICA}/consultas/${c.id}/final/${up.anexo.id}-[0-9a-f-]{36}\\.png$`));
+    expect(storage.inspecionarObjeto).toHaveBeenCalledWith(`s3://bucket/${destino}`, MAX_DOCUMENT_SIZE_BYTES);
+    expect(m.c.anexos[0].url).toBe(`s3://bucket/${destino}`);
+    expect(m.c.anexos[0].hashVerificado).toBe(true);
+    expect(conf).not.toHaveProperty('url');
+    const ev = m.auditCreate.mock.calls.find((x) => x[0].event === AuditEvent.CONSULTA_ANEXO_CONFIRMED)![0];
+    expect(ev.metadata).toEqual({ clinicaId: CLINICA, consultaId: c.id, anexoId: up.anexo.id, hashVerificado: true });
+
+    // A leitura usa a cópia definitiva, nunca a chave de envio (que ainda poderia ser sobrescrita pela URL presignada).
+    await m.service.urlAcessoAnexo(c.id, up.anexo.id, undefined, AUTOR);
+    expect(storage.createReadUrl.mock.calls[0][0]).toBe(`s3://bucket/${destino}`);
+  });
+
+  it('SHA-256 dos bytes diferente do declarado -> 422, auditado (motivo HASH), anexo NÃO confirmado', async () => {
+    const storage = storageFake();
+    storage.inspecionarObjeto.mockResolvedValueOnce({ tamanho: 1234, sha256: 'f'.repeat(64), inicio: MAGIC['image/png'] });
+    const { m, c, up } = await enviado(storage);
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).rejects.toThrow(/conteudo do arquivo enviado nao confere/);
+    expect(m.c.anexos[0].confirmadoEm).toBeNull();
+    expect(recusa(m)).toEqual([{ clinicaId: CLINICA, consultaId: c.id, anexoId: up.anexo.id, motivo: 'HASH' }]);
+    expect(await m.service.listarAnexos(c.id, undefined, AUTOR)).toEqual([]);
+  });
+
+  it('o hash declarado é comparado sem diferenciar maiúsculas (o servidor normaliza no presign)', async () => {
+    const { m, c, up } = await enviado();
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).resolves.toMatchObject({ hash: 'a'.repeat(64) });
+  });
+
+  it('formato real diferente do declarado (PDF enviado como PNG) -> 422, motivo FORMATO', async () => {
+    const storage = storageFake();
+    storage.inspecionarObjeto.mockResolvedValueOnce({ tamanho: 1234, sha256: 'a'.repeat(64), inicio: MAGIC['application/pdf'] });
+    const { m, c, up } = await enviado(storage);
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(recusa(m)[0]).toMatchObject({ motivo: 'FORMATO' });
+  });
+
+  it('bytes lidos com tamanho diferente, ou acima do limite (leitura interrompida) -> 422, motivo TAMANHO', async () => {
+    const storage = storageFake();
+    storage.inspecionarObjeto
+      .mockResolvedValueOnce({ tamanho: 999, sha256: 'a'.repeat(64), inicio: MAGIC['image/png'] })
+      .mockRejectedValueOnce(new ObjetoMaiorQueOLimiteError());
+    const { m, c, up } = await enviado(storage);
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).rejects.toThrow(/tamanho do arquivo/);
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).rejects.toThrow(/tamanho do arquivo/);
+    expect(recusa(m).map((x) => x.motivo)).toEqual(['TAMANHO', 'TAMANHO']);
+  });
+
+  it('storage indisponível na cópia ou na leitura -> 503 (não é recusa: nada auditado como RECUSADO)', async () => {
+    const storage = storageFake();
+    storage.copiarObjeto.mockRejectedValueOnce(new Error('r2 fora'));
+    storage.inspecionarObjeto.mockRejectedValueOnce(new Error('r2 fora'));
+    const { m, c, up } = await enviado(storage);
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    expect(recusa(m)).toEqual([]);
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).resolves.toMatchObject({ id: up.anexo.id });
+  });
+
+  it('confirmação é gravada só uma vez: chamada repetida devolve o já confirmado sem copiar de novo', async () => {
+    const { m, c, up, storage } = await enviado();
+    await m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR);
+    const url = m.c.anexos[0].url;
+    await m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR);
+    expect(storage.copiarObjeto).toHaveBeenCalledTimes(1);
+    expect(m.c.anexos[0].url).toBe(url);
+  });
+
+  it('corrida: outra confirmação gravou primeiro -> devolve a gravada, sem trocar a URL', async () => {
+    const { m, c, up } = await enviado();
+    const original = m.c.repo.confirmarAnexo.bind(m.c.repo);
+    m.c.repo.confirmarAnexo = async (clinicaId, consultaId, anexoId, dados) => {
+      await original(clinicaId, consultaId, anexoId, { ...dados, url: 's3://bucket/outra-tela' }); // a outra tela ganha
+      return original(clinicaId, consultaId, anexoId, dados);
+    };
+    await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).resolves.toMatchObject({ id: up.anexo.id });
+    expect(m.c.anexos[0].url).toBe('s3://bucket/outra-tela');
+  });
+
+  it('assinatura sela o MANIFESTO dos anexos confirmados; adulterar hash do manifesto -> FALHA', async () => {
+    const { m, c, up } = await enviado();
+    await m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR);
+    await m.service.criarUploadAnexo(c.id, { ...presign, hash: 'c'.repeat(64) }, undefined, AUTOR); // nunca confirmado
+    await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR);
+
+    const assinada = m.c.consultas.find((x) => x.id === c.id)!;
+    expect(assinada.manifestoAnexos).toEqual([{ id: up.anexo.id, hash: 'a'.repeat(64), mimeType: 'image/png', tamanho: 1234 }]);
+    expect((await m.service.obter(c.id, undefined, COLEGA)).integridade).toBe('VALIDA');
+
+    assinada.manifestoAnexos![0].hash = 'e'.repeat(64);
+    expect((await m.service.obter(c.id, undefined, COLEGA)).integridade).toBe('FALHA');
+  });
+
+  it('consulta sem anexo confirmado: sem manifesto e o selo é EXATAMENTE o de antes da R2a', async () => {
+    const m = montar();
+    const c = await m.service.criar(dtoBase(), AUTOR);
+    await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR);
+    const assinada = m.c.consultas.find((x) => x.id === c.id)!;
+    expect(assinada).not.toHaveProperty('manifestoAnexos');
+    const data = new Date('2026-12-15T12:00:00Z');
+    const comManifestoVazio = { ...assinada, manifestoAnexos: undefined };
+    expect(m.service.hashAssinatura(assinada, 'COREN', data)).toBe(m.service.hashAssinatura(comManifestoVazio, 'COREN', data));
+    expect(m.service.hashAssinatura(assinada, 'COREN', data)).not.toBe(
+      m.service.hashAssinatura({ ...assinada, manifestoAnexos: [{ id: 'x', hash: 'a'.repeat(64), mimeType: 'image/png', tamanho: 1 }] }, 'COREN', data),
+    );
+  });
+});
+
+describe('R2a — formatoConfere e manifestoAnexos', () => {
+  it('confere a assinatura de PDF, PNG e JPEG e recusa o resto', () => {
+    expect(formatoConfere('application/pdf', MAGIC['application/pdf'])).toBe(true);
+    expect(formatoConfere('image/png', MAGIC['image/png'])).toBe(true);
+    expect(formatoConfere('image/jpeg', MAGIC['image/jpeg'])).toBe(true);
+    expect(formatoConfere('image/png', MAGIC['image/jpeg'])).toBe(false);
+    expect(formatoConfere('image/jpeg', Buffer.from([0xff]))).toBe(false); // curto demais
+    expect(formatoConfere('application/dicom', Buffer.from('DICM'))).toBe(false);
+  });
+
+  it('manifesto: só confirmados, ordenado por id, sem URL; vazio -> undefined', () => {
+    const base = { hash: 'a'.repeat(64), mimeType: 'image/png', tamanho: 1, url: 's3://x' };
+    expect(manifestoAnexos([{ ...base, id: 'b', confirmadoEm: new Date() }, { ...base, id: 'a', confirmadoEm: new Date(), lesaoId: 'L1' }, { ...base, id: 'c', confirmadoEm: null }])).toEqual([
+      { id: 'a', hash: base.hash, mimeType: 'image/png', tamanho: 1, lesaoId: 'L1' },
+      { id: 'b', hash: base.hash, mimeType: 'image/png', tamanho: 1 },
+    ]);
+    expect(manifestoAnexos([{ ...base, id: 'c', confirmadoEm: null }])).toBeUndefined();
   });
 });

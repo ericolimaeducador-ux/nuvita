@@ -2,6 +2,7 @@
 // consulta — NÃO é assinatura digital/ICP-Brasil) e travado depois; correção só por adendo. Nada é apagado.
 // TODO(legal): competência do enfermeiro para demarcação no Brasil não verificada.
 import { ConteudoDemarcacao } from '../../../../../../packages/shared/src/consulta';
+import type { ItemManifestoAnexo } from './consulta-enfermagem.entity';
 
 export type { ConteudoDemarcacao };
 
@@ -28,6 +29,8 @@ export interface Demarcacao {
   versao: number;
   conteudo: ConteudoDemarcacao;
   assinatura?: AssinaturaDemarcacao;
+  /** R2a: fotos confirmadas na hora da assinatura (SHA-256 verificado no servidor). Entra no selo. */
+  manifestoAnexos?: ItemManifestoAnexo[];
   auditoriaAssinaturaPendente?: boolean;
   criadoEm: Date;
   atualizadoEm: Date;
@@ -56,5 +59,7 @@ export interface AnexoDemarcacao {
   url: string;
   enviadoPor: string;
   confirmadoEm: Date | null;
+  /** R2a: SHA-256 recalculado no servidor sobre a cópia definitiva. */
+  hashVerificado?: boolean;
   criadoEm: Date;
 }

@@ -30,6 +30,10 @@ export class DemarcacaoMongo {
   @Prop({ type: MongooseSchema.Types.Mixed })
   assinatura?: Record<string, unknown>;
 
+  // R2a: manifesto das fotos confirmadas na assinatura (entra no selo).
+  @Prop({ type: [MongooseSchema.Types.Mixed], default: undefined })
+  manifestoAnexos?: Record<string, unknown>[];
+
   @Prop()
   auditoriaAssinaturaPendente?: boolean;
 
@@ -99,6 +103,10 @@ export class AnexoDemarcacaoMongo {
 
   @Prop({ type: Date, default: null })
   confirmadoEm!: Date | null;
+
+  // R2a: SHA-256 recalculado no servidor sobre a cópia definitiva.
+  @Prop()
+  hashVerificado?: boolean;
 
   @Prop({ default: Date.now, immutable: true })
   criadoEm!: Date;

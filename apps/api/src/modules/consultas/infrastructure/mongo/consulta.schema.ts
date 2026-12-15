@@ -59,6 +59,10 @@ export class ConsultaMongo {
   @Prop({ type: [MongooseSchema.Types.Mixed], default: undefined })
   identificacoesEstomas?: Record<string, unknown>[];
 
+  // R2a: manifesto dos anexos confirmados na assinatura (entra no selo).
+  @Prop({ type: [MongooseSchema.Types.Mixed], default: undefined })
+  manifestoAnexos?: Record<string, unknown>[];
+
   @Prop()
   auditoriaAssinaturaPendente?: boolean;
 
@@ -138,6 +142,10 @@ export class AnexoConsultaMongo {
 
   @Prop({ type: Date, default: null })
   confirmadoEm!: Date | null;
+
+  // R2a: SHA-256 recalculado no servidor sobre a cópia definitiva (anexos confirmados antes da R2a não têm o campo).
+  @Prop()
+  hashVerificado?: boolean;
 
   @Prop({ default: Date.now, immutable: true })
   criadoEm!: Date;

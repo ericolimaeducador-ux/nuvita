@@ -5,9 +5,10 @@ Last updated: 2026-11-30 (wrap-up and restart point — documentation only; noth
 ## What this project is
 Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux/nuvita) into the new Nuvita Estomaterapia, using the nuvita-psi codebase as the FULL base (security, access rules, tenancy, audit, redirects, automatic messages, screen structure). Only clinical/typing screens and clinical content change from Psychology to Stomatherapy. nuvita-psi is the premium reference. Master plan (source of truth) lives in the Claude.ai project doc "Plano mestre"; THIS file is the engineering handoff — read it FIRST.
 
-## Current state (2026-12-14)
-- Stage 5d (ostomies + Right 9) is implemented on branch `estomaterapia/etapa5d-ostomias`, PR open against `estomaterapia/integracao` (NOT merged; see the PR table).
-- Stages 1–4, 5a, 5b, 5c and R1 are DONE and merged into `estomaterapia/integracao` (PRs #18–#25 and #27–#32; integracao HEAD f7e6b65 = merge of #32).
+## Current state (2026-12-15)
+- Stages 1–4, 5a, 5b, 5c, 5d and R1 are DONE and merged into `estomaterapia/integracao` (PRs #18–#25, #27–#36; integracao HEAD 6a46b65 =
+  merge of #35). #33 = handoff docs, #34 = mongoose 8.24.7, #36 = mongodb+srv guard + dated audit exception.
+- Stage R2 in progress, one PR per slice. R2a (attachment integrity) on branch `estomaterapia/r2a-anexos-integridade`, PR open (see "Stage R2").
 - `main` contains the new base through the accidental merge #26, with NO deploy. Production = 7520a9b = branch `producao/2026-10-21`.
   NEVER deploy from `main` before Phase 4.
 - Infrastructure target changed on 2026-11-25: Hostinger VPS + Coolify (see INFRASTRUCTURE DECISION). Execution has no date yet; until then
@@ -47,6 +48,8 @@ All PRs below are MERGED into `estomaterapia/integracao` (except #26, which went
 | #31 | 5c — feridas | Lesion registry (`lesoes`), FERIDA module (FA), ABI, image consent (`consentimentos_imagem`), photo measurement (geometry only, zero AI), read-only lesion history, outcome re-apply route (docs/etapas/ETAPA-5C-FERIDAS.md). |
 | 5d | 5d — ostomias + Right 9 | PR open, awaiting review. Stoma registry (`estomas`), pre-operative marking (`demarcacoes_estoma`), OSTOMIA module (OT), per-patient commercial-sharing consent + single guard `assertPodeCompartilharComercial`, internal analytics keeps OT patients identified (Erico's decision; Right 9 = external output only) (docs/etapas/ETAPA-5D-OSTOMIAS.md). |
 | #32 | R1 — reliability | External-review fixes + owner decisions A/B/C — see "Stage R1" below. |
+| #33–#36 | docs / security / 5d | #33 handoff docs; #34 mongoose 8.24.0 -> 8.24.7; #35 = 5d merged; #36 mongodb+srv guard (GHSA-qmhq-mh7j-xr7c, exception valid to 2027-03-31). |
+| R2a | R2 — attachment integrity | PR open. See "Stage R2" below. |
 
 - CLASSIFICATION MEANING (corrected in 5b, confirmed by Erico): IU = incontinência urinária E anal; FA = feridas; OT = ostomias.
   Stage 2 had recorded FA = "incontinência fecal" and OT = "outras áreas" (a deduction). Enum values/data unchanged.
@@ -64,10 +67,9 @@ API entry point, GitHub Actions deploy workflows. Any later mention of them in t
 - **Execution:** no date yet. Until then production stays as it is.
 
 ## NEXT ACTIONS (in order)
-a) **Review and merge the 5d PR** (Erico decides; never merged by the agent). Then stage 5e (itemised instruments: OST/DET, SACS, Stoma-QOL, OAI-23).
-b) **Stage R2 — reliability, after 5d:**
-   - real attachment integrity: hash computed on the server, no replacement of the stored object, attachment manifest inside the
-     consultation seal;
+a) 5d merged (#35). Stage 5e (itemised instruments: OST/DET, SACS, Stoma-QOL, OAI-23) waits for the compendium package (item c).
+b) **Stage R2 — reliability** (one PR per slice; R2a = PR open):
+   - ~~real attachment integrity~~ → R2a;
    - protected draft with automatic server-side saving;
    - post-signature pending center (charge, lesion outcome, audit);
    - consultation completeness policy (clinical decision by Erico);
@@ -211,3 +213,31 @@ Time-window dependent; they pass in isolation: S3 document URL read, reminder sc
   `scripts/init-gcp-secrets.mjs` still prompts for the three secrets (interactive; the docs say to paste the real values) — OBSOLETE for
   the VPS target (see Phase 4 checklist).
 - **E2E**: the CI run of PR #32 passed (Web — E2E (Playwright)).
+
+## Stage R2 — reliability, part 2
+
+### R2a — attachment integrity (consultation attachments and marking photos)
+Before: confirm only ran HeadObject (exists + declared size). The SHA-256 came from the browser and was never recomputed, and the presigned
+PUT URL stayed valid after confirmation, so a confirmed file could be replaced by another of the same size.
+Now (`apps/api/src/modules/consultas/application/integridade-anexo.ts`, used by `ConsultasService` and `DemarcacoesService`):
+1. HeadObject (cheap, clear message if the upload never happened).
+2. Server-side **CopyObject** to a definitive key `<clinica>/<consultas|demarcacoes>/<id>/final/<anexoId>-<uuid>.<ext>` — unique per
+   attempt, never had an upload URL, so nobody can overwrite it.
+3. The API **streams the bytes of the copy** (`DocumentStorage.inspecionarObjeto`) and computes SHA-256 + real size + leading bytes;
+   reading stops above `MAX_DOCUMENT_SIZE_BYTES`.
+4. Size, SHA-256 (case-insensitive; presign already lowercases) and the format signature (PDF `%PDF-`, PNG, JPEG `FF D8 FF`) must match.
+   Mismatch -> 422 + audit `CONSULTA_ANEXO_RECUSADO` / `DEMARCACAO_ANEXO_RECUSADO` (`motivo`: NAO_ENCONTRADO | TAMANHO | HASH | FORMATO,
+   no clinical data). Storage failure -> 503, not audited as a refusal.
+5. Confirmation is a CONDITIONAL write (`confirmadoEm: null`) that also stores `url` = the copy and `hashVerificado: true`; a concurrent
+   confirm returns the one that won. Reads (`createReadUrl`) always use the stored url = the verified copy.
+6. **Seal:** at signing, the manifest of CONFIRMED attachments (`id`, `hash`, `mimeType`, `tamanho`, `lesaoId?`, sorted by id) is stored in
+   `manifestoAnexos` on the consultation / marking and enters the HMAC payload only when non-empty, so every existing seal (no attachments)
+   is byte-for-byte unchanged. Tampering with the manifest -> integridade FALHA (already audited).
+Notes / not done:
+- Rejected copies and the original upload-key objects stay in the bucket (never deleted by code). A future R2 lifecycle rule may expire
+  non-`final/` objects under `*/consultas/*` and `*/demarcacoes/*` — decision for Phase 4, not automatic.
+- The inherited `documentos` module and the clinic logo still use the old HeadObject-only confirm (not clinical-record attachments of the
+  new consultation). Backlog.
+- No new index. Mongo fields added: `manifestoAnexos` (consultas_enfermagem, demarcacoes_estoma), `hashVerificado` (both attachment
+  collections). Attachments confirmed before R2a have no `hashVerificado` (none exist outside dev: the integration branch was never deployed).
+- R2 bucket: CopyObject + GetObject need the same R2 token already used for thumbnails (read/write on the bucket). No CORS change (server-side).

@@ -173,6 +173,8 @@ export interface ConsultaEnfermagem {
   desfechoEstomasStatus?: StatusDesfechoEstomas;
   /** Identificação dos estomas avaliados, como estava na assinatura (módulo OSTOMIA). */
   identificacoesEstomas?: IdentificacaoEstomaRegistrada[];
+  /** R2a: anexos confirmados na hora da assinatura (SHA-256 verificado no servidor). Entra no selo. */
+  manifestoAnexos?: ItemManifestoAnexo[];
   /** O evento de auditoria da assinatura não foi gravado; é regravado na próxima leitura. */
   auditoriaAssinaturaPendente?: boolean;
   criadoEm: Date;
@@ -199,6 +201,16 @@ export function planejamentoVazio(): Planejamento {
   return { prioridades: '', resultadosEsperados: '', prescricaoEnfermagem: [], examesSolicitados: '', encaminhamentos: '' };
 }
 
+/** R2a: item do manifesto de anexos que entra no selo da assinatura (consulta e demarcação). */
+export interface ItemManifestoAnexo {
+  id: string;
+  /** SHA-256 conferido no servidor sobre os bytes guardados. */
+  hash: string;
+  mimeType: string;
+  tamanho: number;
+  lesaoId?: string;
+}
+
 /** Anexo da consulta (ex.: foto/PDF do diário em papel). Conteúdo clínico: lê quem lê a consulta. Nunca é apagado. */
 export interface AnexoConsulta {
   id: string;
@@ -213,7 +225,9 @@ export interface AnexoConsulta {
   enviadoPor: string;
   /** Foto de ferida (5c): lesão a que a foto pertence. Só imagem, só com consentimento de imagem vigente. */
   lesaoId?: string;
-  /** null = upload ainda não confirmado (HeadObject). */
+  /** null = upload ainda não confirmado. Confirmado (R2a) = bytes copiados p/ chave definitiva e SHA-256 conferido. */
   confirmadoEm: Date | null;
+  /** R2a: SHA-256 recalculado no servidor sobre a cópia definitiva (ausente em anexos anteriores à R2a). */
+  hashVerificado?: boolean;
   criadoEm: Date;
 }

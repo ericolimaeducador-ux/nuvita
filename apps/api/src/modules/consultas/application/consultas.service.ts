@@ -5,7 +5,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
   BadRequestException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -46,6 +45,7 @@ import {
 } from '../domain/consulta-enfermagem.entity';
 import { ModulosAvaliacaoRegistry } from '../domain/modulos-avaliacao.registry';
 import { EstomasService, ResultadoDesfechosEstomas } from './estomas.service';
+import { AnexoRecusadoError, chaveDefinitiva, manifestoAnexos, verificarEFixarAnexo } from './integridade-anexo';
 import { LesoesService, ResultadoDesfechos } from './lesoes.service';
 import { ConsultaRepository, ConteudoConsulta } from './ports/consulta.repository';
 import {
@@ -226,10 +226,13 @@ export class ConsultasService {
     const identificacoesLesoes = await this.lesoes.identificacoesParaAssinatura(atual);
     // Identificação dos estomas avaliados (5d): mesma ideia, também entra no selo.
     const identificacoesEstomas = await this.estomas.identificacoesParaAssinatura(atual);
+    // R2a: manifesto dos anexos CONFIRMADOS (id, SHA-256 verificado no servidor, tipo, tamanho) — entra no selo.
+    const anexos = manifestoAnexos(await this.repo.listAnexos(clinicaId, id));
     const selada: ConsultaEnfermagem = {
       ...atual,
       ...(identificacoesLesoes ? { identificacoesLesoes } : {}),
       ...(identificacoesEstomas ? { identificacoesEstomas } : {}),
+      ...(anexos ? { manifestoAnexos: anexos } : {}),
     };
 
     // O selo é calculado sobre o conteúdo DESTA versão, e a gravação filtra por { RASCUNHO, versao }: se outra tela
@@ -244,6 +247,7 @@ export class ConsultasService {
       decisao,
       identificacoesLesoes,
       identificacoesEstomas,
+      anexos,
     );
     if (!assinada) await this.conflitoDeGravacao(clinicaId, id);
 
@@ -699,7 +703,10 @@ export class ConsultasService {
     };
   }
 
-  /** Confirma que o objeto existe no storage com o tamanho declarado (HeadObject), como no módulo de documentos. */
+  /**
+   * R2a: confirma o anexo só depois de COPIAR o objeto para uma chave definitiva (sem URL de envio) e conferir nos bytes
+   * da cópia o SHA-256, o tamanho e o formato declarados. Recusa é auditada (sem dado clínico). Ver integridade-anexo.ts.
+   */
   async confirmarUploadAnexo(id: string, anexoId: string, clinicaIdQuery: string | undefined, context: ConsultaRequestContext): Promise<AnexoPublico> {
     const { clinicaId, consulta } = await this.consultaDoAutorEmRascunho(id, clinicaIdQuery, context);
     const anexo = await this.repo.findAnexo(clinicaId, id, anexoId);
@@ -708,20 +715,29 @@ export class ConsultasService {
     // Consentimento revogado entre o presign e a confirmação: a foto não é confirmada.
     if (anexo.lesaoId) await this.lesoes.assertConsentimentoVigente(clinicaId, consulta.pacienteId, context, { consultaId: id, anexoId });
 
-    let head: { tamanho: number } | undefined;
+    let definitiva: string;
     try {
-      head = await this.storage.headObject(anexo.url);
+      definitiva = await verificarEFixarAnexo(
+        this.storage,
+        this.logger,
+        anexo,
+        chaveDefinitiva(`${clinicaId}/consultas/${id}`, anexo.id, EXTENSAO_ANEXO[anexo.mimeType] ?? ''),
+      );
     } catch (erro) {
-      this.logger.warn(`HeadObject falhou para o anexo ${anexo.id}: ${(erro as Error).message}`);
-      throw new ServiceUnavailableException('Nao foi possivel verificar o arquivo enviado. Tente novamente.');
+      if (erro instanceof AnexoRecusadoError) {
+        await this.audit(AuditEvent.CONSULTA_ANEXO_RECUSADO, context, { clinicaId, consultaId: id, anexoId, motivo: erro.motivo });
+      }
+      throw erro;
     }
-    if (!head) throw new UnprocessableEntityException('Arquivo nao encontrado no armazenamento. Envie o arquivo novamente.');
-    if (head.tamanho !== anexo.tamanho) {
-      throw new UnprocessableEntityException('O tamanho do arquivo enviado difere do declarado. Envie o arquivo novamente.');
+    // Gravação condicional (só se ainda não confirmado): duas confirmações simultâneas não trocam a URL uma da outra.
+    const confirmado = await this.repo.confirmarAnexo(clinicaId, id, anexoId, { confirmadoEm: new Date(), url: definitiva });
+    if (!confirmado) {
+      const atual = await this.repo.findAnexo(clinicaId, id, anexoId);
+      if (atual?.confirmadoEm) return this.anexoPublico(atual);
+      throw new NotFoundException('Anexo nao encontrado.');
     }
-    const confirmado = await this.repo.confirmarAnexo(clinicaId, id, anexoId, new Date());
-    await this.audit(AuditEvent.CONSULTA_ANEXO_CONFIRMED, context, { clinicaId, consultaId: id, anexoId });
-    return this.anexoPublico(confirmado ?? anexo);
+    await this.audit(AuditEvent.CONSULTA_ANEXO_CONFIRMED, context, { clinicaId, consultaId: id, anexoId, hashVerificado: true });
+    return this.anexoPublico(confirmado);
   }
 
   /** Lista: quem lê a consulta (enfermeiros da clínica). Só anexos confirmados. */
@@ -806,6 +822,8 @@ export class ConsultasService {
         ...(consulta.identificacoesLesoes ? { identificacoesLesoes: consulta.identificacoesLesoes } : {}),
         // Idem 5d: consultas sem módulo Ostomia mantêm exatamente o mesmo selo de antes.
         ...(consulta.identificacoesEstomas ? { identificacoesEstomas: consulta.identificacoesEstomas } : {}),
+        // R2a: idem — consultas sem anexo confirmado mantêm exatamente o mesmo selo de antes.
+        ...(consulta.manifestoAnexos ? { manifestoAnexos: consulta.manifestoAnexos } : {}),
       },
       coren,
       dataAssinatura: dataAssinatura.toISOString(),

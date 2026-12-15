@@ -6,7 +6,6 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
@@ -33,6 +32,7 @@ import {
   UpdateDemarcacaoDto,
 } from './dto/demarcacao.dto';
 import { PacienteQueryDto } from './dto/lesao.dto';
+import { AnexoRecusadoError, chaveDefinitiva, manifestoAnexos, verificarEFixarAnexo } from './integridade-anexo';
 import { LesoesService } from './lesoes.service';
 import { DemarcacaoRepository } from './ports/demarcacao.repository';
 
@@ -114,13 +114,18 @@ export class DemarcacoesService {
     const coren = profissional?.coren?.trim();
     if (!coren) throw new UnprocessableEntityException('Informe o COREN no seu perfil para assinar a demarcacao.');
 
+    // R2a: manifesto das fotos CONFIRMADAS (SHA-256 verificado no servidor) — entra no selo.
+    const anexos = manifestoAnexos(await this.repo.listAnexos(clinicaId, id));
+    const selada: Demarcacao = { ...atual, ...(anexos ? { manifestoAnexos: anexos } : {}) };
     const dataAssinatura = new Date();
-    const assinada = await this.repo.assinar(clinicaId, id, context.user.sub, dto.versao, {
-      enfermeiroId: context.user.sub,
-      coren,
-      dataAssinatura,
-      hash: this.hashAssinatura(atual, coren, dataAssinatura),
-    });
+    const assinada = await this.repo.assinar(
+      clinicaId,
+      id,
+      context.user.sub,
+      dto.versao,
+      { enfermeiroId: context.user.sub, coren, dataAssinatura, hash: this.hashAssinatura(selada, coren, dataAssinatura) },
+      anexos,
+    );
     if (!assinada) await this.conflitoDeGravacao(clinicaId, id);
 
     // A PARTIR DAQUI a assinatura está gravada: falha de auditoria vira pendência persistida, nunca erro.
@@ -267,6 +272,7 @@ export class DemarcacoesService {
     };
   }
 
+  /** R2a: mesma verificação da consulta (cópia definitiva + SHA-256/tamanho/formato conferidos no servidor). */
   async confirmarUploadAnexo(id: string, anexoId: string, clinicaIdQuery: string | undefined, context: DemarcacaoRequestContext): Promise<AnexoDemarcacaoPublico> {
     const { clinicaId, demarcacao } = await this.demarcacaoDoAutorEmRascunho(id, clinicaIdQuery, context);
     const anexo = await this.repo.findAnexo(clinicaId, id, anexoId);
@@ -274,18 +280,28 @@ export class DemarcacoesService {
     if (anexo.confirmadoEm) return this.anexoPublico(anexo);
     // Consentimento revogado entre o presign e a confirmação: a foto não é confirmada.
     await this.assertConsentimentoVigente(clinicaId, demarcacao.pacienteId, context, { demarcacaoId: id, anexoId });
-    let head: { tamanho: number } | undefined;
+    let definitiva: string;
     try {
-      head = await this.storage.headObject(anexo.url);
+      definitiva = await verificarEFixarAnexo(
+        this.storage,
+        this.logger,
+        anexo,
+        chaveDefinitiva(`${clinicaId}/demarcacoes/${id}`, anexo.id, EXTENSAO_FOTO[anexo.mimeType] ?? ''),
+      );
     } catch (erro) {
-      this.logger.warn(`HeadObject falhou para o anexo ${anexo.id}: ${(erro as Error).message}`);
-      throw new ServiceUnavailableException('Nao foi possivel verificar o arquivo enviado. Tente novamente.');
+      if (erro instanceof AnexoRecusadoError) {
+        await this.audit(AuditEvent.DEMARCACAO_ANEXO_RECUSADO, context, { clinicaId, demarcacaoId: id, anexoId, motivo: erro.motivo });
+      }
+      throw erro;
     }
-    if (!head) throw new UnprocessableEntityException('Arquivo nao encontrado no armazenamento. Envie o arquivo novamente.');
-    if (head.tamanho !== anexo.tamanho) throw new UnprocessableEntityException('O tamanho do arquivo enviado difere do declarado. Envie o arquivo novamente.');
-    const confirmado = await this.repo.confirmarAnexo(clinicaId, id, anexoId, new Date());
-    await this.audit(AuditEvent.DEMARCACAO_ANEXO_CONFIRMED, context, { clinicaId, demarcacaoId: id, anexoId });
-    return this.anexoPublico(confirmado ?? anexo);
+    const confirmado = await this.repo.confirmarAnexo(clinicaId, id, anexoId, { confirmadoEm: new Date(), url: definitiva });
+    if (!confirmado) {
+      const atual = await this.repo.findAnexo(clinicaId, id, anexoId);
+      if (atual?.confirmadoEm) return this.anexoPublico(atual);
+      throw new NotFoundException('Anexo nao encontrado.');
+    }
+    await this.audit(AuditEvent.DEMARCACAO_ANEXO_CONFIRMED, context, { clinicaId, demarcacaoId: id, anexoId, hashVerificado: true });
+    return this.anexoPublico(confirmado);
   }
 
   async listarAnexos(id: string, clinicaIdQuery: string | undefined, context: DemarcacaoRequestContext): Promise<AnexoDemarcacaoPublico[]> {
@@ -374,7 +390,14 @@ export class DemarcacoesService {
   hashAssinatura(d: Demarcacao, coren: string, dataAssinatura: Date): string {
     const secret = this.configService.getConfig().prontuarioSignatureSecret;
     const payload = {
-      demarcacao: { clinicaId: d.clinicaId, pacienteId: d.pacienteId, realizadaPor: d.realizadaPor, conteudo: d.conteudo },
+      demarcacao: {
+        clinicaId: d.clinicaId,
+        pacienteId: d.pacienteId,
+        realizadaPor: d.realizadaPor,
+        conteudo: d.conteudo,
+        // R2a: só entra quando há foto confirmada (demarcações sem foto mantêm o mesmo selo de antes).
+        ...(d.manifestoAnexos ? { manifestoAnexos: d.manifestoAnexos } : {}),
+      },
       coren,
       dataAssinatura: dataAssinatura.toISOString(),
     };

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { DemarcacaoRepository, NovaDemarcacao } from '../../application/ports/demarcacao.repository';
+import { ItemManifestoAnexo } from '../../domain/consulta-enfermagem.entity';
 import {
   AdendoDemarcacao,
   AnexoDemarcacao,
@@ -55,12 +56,19 @@ export class DemarcacaoMongoRepository implements DemarcacaoRepository {
     return doc ? this.toEntity(doc) : null;
   }
 
-  async assinar(clinicaId: string, id: string, autorId: string, versaoEsperada: number, assinatura: AssinaturaDemarcacao): Promise<Demarcacao | null> {
+  async assinar(
+    clinicaId: string,
+    id: string,
+    autorId: string,
+    versaoEsperada: number,
+    assinatura: AssinaturaDemarcacao,
+    manifestoAnexos?: ItemManifestoAnexo[],
+  ): Promise<Demarcacao | null> {
     if (!isValidObjectId(id)) return null;
     const doc = await this.model
       .findOneAndUpdate(
         { _id: id, clinicaId, realizadaPor: autorId, status: StatusDemarcacao.RASCUNHO, ...filtroVersao(versaoEsperada) },
-        { $set: { status: StatusDemarcacao.ASSINADA, assinatura, atualizadoEm: new Date() } },
+        { $set: { status: StatusDemarcacao.ASSINADA, assinatura, ...(manifestoAnexos ? { manifestoAnexos } : {}), atualizadoEm: new Date() } },
         { new: true },
       )
       .lean();
@@ -106,9 +114,15 @@ export class DemarcacaoMongoRepository implements DemarcacaoRepository {
     return docs.map((d) => this.comId<AnexoDemarcacao>(d));
   }
 
-  async confirmarAnexo(clinicaId: string, demarcacaoId: string, anexoId: string, confirmadoEm: Date): Promise<AnexoDemarcacao | null> {
+  async confirmarAnexo(clinicaId: string, demarcacaoId: string, anexoId: string, dados: { confirmadoEm: Date; url: string }): Promise<AnexoDemarcacao | null> {
     if (!isValidObjectId(anexoId)) return null;
-    const doc = await this.anexos.findOneAndUpdate({ _id: anexoId, clinicaId, demarcacaoId }, { $set: { confirmadoEm } }, { new: true }).lean();
+    const doc = await this.anexos
+      .findOneAndUpdate(
+        { _id: anexoId, clinicaId, demarcacaoId, confirmadoEm: null },
+        { $set: { confirmadoEm: dados.confirmadoEm, url: dados.url, hashVerificado: true } },
+        { new: true },
+      )
+      .lean();
     return doc ? this.comId<AnexoDemarcacao>(doc) : null;
   }
 

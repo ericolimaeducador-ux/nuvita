@@ -9,6 +9,7 @@ import {
   ConsultaEnfermagem,
   IdentificacaoEstomaRegistrada,
   IdentificacaoLesaoRegistrada,
+  ItemManifestoAnexo,
   StatusConsulta,
   StatusDesfechoEstomas,
   StatusDesfechoLesoes,
@@ -68,6 +69,7 @@ export class ConsultaMongoRepository implements ConsultaRepository {
     cobranca: CobrancaConsulta,
     identificacoesLesoes?: IdentificacaoLesaoRegistrada[],
     identificacoesEstomas?: IdentificacaoEstomaRegistrada[],
+    manifestoAnexos?: ItemManifestoAnexo[],
   ): Promise<ConsultaEnfermagem | null> {
     if (!isValidObjectId(id)) return null;
     const doc = await this.model
@@ -80,6 +82,7 @@ export class ConsultaMongoRepository implements ConsultaRepository {
             cobranca,
             ...(identificacoesLesoes ? { identificacoesLesoes } : {}),
             ...(identificacoesEstomas ? { identificacoesEstomas } : {}),
+            ...(manifestoAnexos ? { manifestoAnexos } : {}),
             atualizadoEm: new Date(),
           },
         },
@@ -164,10 +167,14 @@ export class ConsultaMongoRepository implements ConsultaRepository {
     return docs.map((d) => this.comId<AnexoConsulta>(d));
   }
 
-  async confirmarAnexo(clinicaId: string, consultaId: string, anexoId: string, confirmadoEm: Date): Promise<AnexoConsulta | null> {
+  async confirmarAnexo(clinicaId: string, consultaId: string, anexoId: string, dados: { confirmadoEm: Date; url: string }): Promise<AnexoConsulta | null> {
     if (!isValidObjectId(anexoId)) return null;
     const doc = await this.anexos
-      .findOneAndUpdate({ _id: anexoId, clinicaId, consultaId }, { $set: { confirmadoEm } }, { new: true })
+      .findOneAndUpdate(
+        { _id: anexoId, clinicaId, consultaId, confirmadoEm: null },
+        { $set: { confirmadoEm: dados.confirmadoEm, url: dados.url, hashVerificado: true } },
+        { new: true },
+      )
       .lean();
     return doc ? this.comId<AnexoConsulta>(doc) : null;
   }

@@ -21,6 +21,8 @@ import { cobrancasApi, consultasApi, pacientesApi, type ConteudoConsultaPayload 
 import { ModulosAvaliacao, type ModuloForm } from '@/components/consulta/ModulosAvaliacao';
 import { useAuth } from '@/auth/AuthContext';
 import { centavosParaInput, reaisParaCentavos } from '@/lib/dinheiro';
+import { RascunhoEmConflitoError, useRascunhoProtegido } from '@/lib/useRascunhoProtegido';
+import { AvisoConflitoRascunho, IndicadorRascunho } from '@/components/RascunhoStatus';
 import { formatBRL } from '@/utils';
 import {
   PADRAO_IMPLEMENTACAO_LABEL, PadraoImplementacao, STATUS_COBRANCA_CONSULTA_LABEL, StatusCobrancaConsulta, StatusConsulta,
@@ -144,29 +146,38 @@ export function ConsultaEnfermagemPage() {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [etapa, setEtapa] = useState(0);
-  const [form, setForm] = useState<FormConsulta | null>(null);
   const [assinando, setAssinando] = useState(false);
   const [pacote, setPacote] = useState(false);
   const [valor, setValor] = useState('');
   const [adendoAberto, setAdendoAberto] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [textoAdendo, setTextoAdendo] = useState('');
-  // R1: versão do rascunho que esta tela leu/salvou por último; conflito = outra tela salvou antes (texto local mantido).
-  const [versao, setVersao] = useState(1);
-  const [conflito, setConflito] = useState(false);
 
   const consultaQ = useQuery({ queryKey: ['consulta', consultaId], queryFn: () => consultasApi.get(consultaId), enabled: !!consultaId });
   const configQ = useQuery({ queryKey: ['cobrancas-config'], queryFn: () => cobrancasApi.config(), enabled: assinando });
   const consulta = consultaQ.data;
   const pacienteQ = useQuery({ queryKey: ['paciente', pacienteId], queryFn: () => pacientesApi.get(pacienteId), enabled: !!pacienteId });
 
-  useEffect(() => { if (consulta) { setForm(doServidor(consulta)); setVersao(consulta.versao ?? 1); } }, [consulta]);
   useEffect(() => { if (configQ.data) setValor(centavosParaInput(configQ.data.valorConsultaCentavos)); }, [configQ.data]);
 
   const ehAutor = !!consulta && consulta.enfermeiroId === user?.id;
   const assinada = consulta?.status === StatusConsulta.ASSINADA;
   const editavel = !!consulta && ehAutor && !assinada;
-  const set = <K extends keyof FormConsulta>(k: K, v: FormConsulta[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
+
+  // R2c: rascunho protegido — salvamento automático, indicador, aviso ao sair e texto preservado no 409.
+  const rascunho = useRascunhoProtegido<FormConsulta, ConsultaEnfermagem>({
+    chave: consultaId,
+    servidor: consulta,
+    extrair: doServidor,
+    versaoDe: (c) => c.versao ?? 1,
+    salvar: (f, v) => consultasApi.salvarRascunho(consultaId, paraPayload(f), v),
+    buscar: async () => (await consultaQ.refetch()).data,
+    ehConflito: ehAlteradaEmOutraTela,
+    ativo: editavel && !assinando,
+    aoSalvar: () => void qc.invalidateQueries({ queryKey: ['consultas', pacienteId] }),
+  });
+  const { form, setForm } = rascunho;
+  const set = <K extends keyof FormConsulta>(k: K, v: FormConsulta[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const revalidar = () => {
     void qc.invalidateQueries({ queryKey: ['consulta', consultaId] });
@@ -175,32 +186,34 @@ export function ConsultaEnfermagemPage() {
   };
 
   const tratarConflito = (e: unknown, titulo: string) => {
-    if (ehAlteradaEmOutraTela(e)) {
-      // NÃO revalida: o formulário fica com o texto desta tela até o enfermeiro decidir recarregar.
-      setConflito(true);
+    if (e instanceof RascunhoEmConflitoError || ehAlteradaEmOutraTela(e)) {
+      // NÃO revalida: o formulário fica com o texto desta tela até o enfermeiro escolher a versão (aviso no topo).
       setAssinando(false);
       toast.error('A consulta foi alterada em outra tela', 'Seu texto foi mantido nesta tela. Nada foi gravado.');
       return;
     }
     toast.error(titulo, apiErrorMessage(e));
   };
-  const recarregarVersaoAtual = async () => {
-    const r = await consultaQ.refetch();
-    if (r.data) { setForm(doServidor(r.data)); setVersao(r.data.versao ?? 1); }
-    setConflito(false);
-  };
+  const resolverConflitoMut = useMutation({
+    mutationFn: async (manter: boolean) => {
+      if (manter) await rascunho.gravarMeuTextoPorCima();
+      else await rascunho.recarregarDoServidor();
+    },
+    onSuccess: (_r, manter) => toast.success(manter ? 'Texto desta tela gravado.' : 'Versão atual carregada.'),
+    onError: (e) => tratarConflito(e, 'Erro ao resolver o conflito'),
+  });
 
   const salvarMut = useMutation({
-    mutationFn: () => consultasApi.salvarRascunho(consultaId, paraPayload(form!), versao),
-    onSuccess: (c) => { setVersao(c.versao); toast.success('Rascunho salvo.'); revalidar(); },
+    mutationFn: () => rascunho.salvarAgora(),
+    onSuccess: () => toast.success('Rascunho salvo.'),
     onError: (e) => tratarConflito(e, 'Erro ao salvar o rascunho'),
   });
   const valorCentavos = reaisParaCentavos(valor);
   const assinarMut = useMutation({
     mutationFn: async () => {
-      const salva = await consultasApi.salvarRascunho(consultaId, paraPayload(form!), versao);
-      setVersao(salva.versao);
-      return consultasApi.assinar(consultaId, pacote ? { incluidaEmPacote: true } : { incluidaEmPacote: false, valorCentavos }, salva.versao);
+      // R2c: espera o salvamento automático em andamento e grava o que falta — a assinatura usa a versão certa.
+      const versao = await rascunho.salvarAgora();
+      return consultasApi.assinar(consultaId, pacote ? { incluidaEmPacote: true } : { incluidaEmPacote: false, valorCentavos }, versao);
     },
     onSuccess: (c) => {
       setAssinando(false);
@@ -303,15 +316,13 @@ export function ConsultaEnfermagemPage() {
         </div>
       )}
 
-      {conflito && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive bg-destructive/10 p-3 text-sm">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
-          <span className="flex-1">
-            A consulta foi alterada em outra tela. O texto desta tela foi mantido e nada foi gravado: copie o que precisar antes de
-            carregar a versão atual.
-          </span>
-          <Button size="sm" variant="outline" onClick={() => void recarregarVersaoAtual()}>Carregar versão atual (descarta o texto desta tela)</Button>
-        </div>
+      {rascunho.estado === 'conflito' && (
+        <AvisoConflitoRascunho
+          registro="consulta"
+          ocupado={resolverConflitoMut.isPending}
+          onCarregarServidor={() => resolverConflitoMut.mutate(false)}
+          onGravarPorCima={() => resolverConflitoMut.mutate(true)}
+        />
       )}
 
       {assinada && consulta.integridade === 'FALHA' && (
@@ -426,7 +437,8 @@ export function ConsultaEnfermagemPage() {
           <div className="flex-1" />
           {editavel && (
             <>
-              <Button type="button" variant="outline" onClick={() => salvarMut.mutate()} disabled={salvarMut.isPending}>
+              <IndicadorRascunho estado={rascunho.estado} ultimoSalvoEm={rascunho.ultimoSalvoEm} />
+              <Button type="button" variant="outline" onClick={() => salvarMut.mutate()} disabled={salvarMut.isPending || rascunho.estado === 'conflito'}>
                 {salvarMut.isPending ? 'Salvando…' : 'Salvar rascunho'}
               </Button>
               <Button type="button" onClick={() => { setPacote(false); setAssinando(true); }}>Assinar consulta</Button>

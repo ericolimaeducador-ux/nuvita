@@ -102,8 +102,23 @@ describe('ConsultaEnfermagemPage', () => {
     await user.type(campo, '180,50');
     await user.click(within(dialogo).getByRole('button', { name: 'Assinar' }));
 
-    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: false, valorCentavos: 18050 }, 4)); // assina a versão que acabou de salvar
-    expect(mocks.salvarRascunho).toHaveBeenCalled(); // salva antes de assinar
+    // R2c: rascunho sem alteração não é regravado; assina a versão lida.
+    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: false, valorCentavos: 18050 }, 3));
+    expect(mocks.salvarRascunho).not.toHaveBeenCalled();
+  });
+
+  it('R2c: com alteração pendente, assinar grava antes e assina a versão que acabou de salvar', async () => {
+    const user = userEvent.setup();
+    mocks.assinar.mockResolvedValue(assinada);
+    montar();
+    await user.click(await screen.findByRole('button', { name: '5. Evolução' }));
+    await user.type(await screen.findByLabelText('Evolução'), 'x');
+    await user.click(screen.getByRole('button', { name: 'Assinar consulta' }));
+    await user.click(within(await screen.findByRole('dialog')).getByLabelText('Incluída em pacote — não cobrar'));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Assinar' }));
+    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: true }, 4));
+    expect(mocks.salvarRascunho).toHaveBeenCalledTimes(1);
+    expect(mocks.salvarRascunho.mock.invocationCallOrder[0]).toBeLessThan(mocks.assinar.mock.invocationCallOrder[0]);
   });
 
   it('assinar com "Incluída em pacote — não cobrar" não envia valor', async () => {
@@ -116,7 +131,7 @@ describe('ConsultaEnfermagemPage', () => {
     expect(within(dialogo).queryByLabelText('Valor (R$)')).not.toBeInTheDocument();
     await user.click(within(dialogo).getByRole('button', { name: 'Assinar' }));
 
-    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: true }, 4));
+    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: true }, 3));
   });
 
   it('consulta assinada: somente leitura, lista de adendos e "Adicionar adendo" (motivo mínimo de 10)', async () => {
@@ -185,9 +200,28 @@ describe('ConsultaEnfermagemPage', () => {
     expect(mocks.get).toHaveBeenCalledTimes(1); // não recarregou por conta própria
 
     mocks.get.mockResolvedValue({ ...rascunho, versao: 9, evolucao: { texto: 'versão da outra tela' } });
-    await user.click(within(alerta).getByRole('button', { name: /Carregar versão atual/ }));
+    await user.click(within(alerta).getByRole('button', { name: /Carregar a outra versão/ }));
     await waitFor(() => expect(screen.getByLabelText('Evolução')).toHaveValue('versão da outra tela'));
-    expect(screen.queryByText(/foi alterada em outra tela\. O texto desta tela/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/foi alterada em outra tela \(outra aba/)).not.toBeInTheDocument();
+  });
+
+  it('R2c: 409 -> "Manter o texto desta tela" busca a versão atual e grava o texto local por cima dela', async () => {
+    const user = userEvent.setup();
+    const erro409 = Object.assign(new Error('409'), { isAxiosError: true, response: { status: 409, data: { message: 'A consulta foi alterada em outra tela' } } });
+    mocks.salvarRascunho.mockRejectedValueOnce(erro409).mockResolvedValueOnce({ ...rascunho, versao: 10 });
+    montar();
+    await user.click(await screen.findByRole('button', { name: '5. Evolução' }));
+    await user.type(await screen.findByLabelText('Evolução'), 'meu texto');
+    await user.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
+    const alerta = await screen.findByRole('alert');
+    mocks.get.mockResolvedValue({ ...rascunho, versao: 9, evolucao: { texto: 'versão da outra tela' } });
+    await user.click(within(alerta).getByRole('button', { name: /Manter o texto desta tela/ }));
+    await waitFor(() => expect(mocks.salvarRascunho).toHaveBeenCalledTimes(2));
+    const [, payload, versaoEnviada] = mocks.salvarRascunho.mock.calls[1];
+    expect(versaoEnviada).toBe(9);
+    expect(payload.evolucao.texto).toBe('meu texto');
+    expect(screen.getByLabelText('Evolução')).toHaveValue('meu texto');
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
   it('R1: selo de integridade FALHA aparece em destaque; VALIDA mostra o selo conferido (nunca "assinatura digital")', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { AxiosError } from 'axios';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -28,6 +28,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/use-toast';
 import { apiErrorMessage } from '@/api/client';
 import { demarcacoesApi } from '@/api/resources';
+import type { Demarcacao } from '@/types';
+import { useAuth } from '@/auth/AuthContext';
+import { AvisoConflitoRascunho, IndicadorRascunho } from '@/components/RascunhoStatus';
+import { RascunhoEmConflitoError, useRascunhoProtegido } from '@/lib/useRascunhoProtegido';
 
 /**
  * Demarcação pré-operatória do local do estoma (etapa 5d). Registro clínico próprio: rascunho do autor -> assinada (selo de
@@ -48,7 +52,7 @@ function FotoMiniatura({ demarcacaoId, anexoId }: { demarcacaoId: string; anexoI
 function LocalCampos({ i, l, demarcacaoId, editavel, onChange, onRemover }: { i: number; l: LocalDemarcacao; demarcacaoId?: string; editavel: boolean; onChange: (l: LocalDemarcacao) => void; onRemover: () => void }) {
   const enviar = useMutation({
     mutationFn: (file: File) => demarcacoesApi.enviarFoto(demarcacaoId!, file),
-    onSuccess: (a) => { onChange({ ...l, fotos: [...(l.fotos ?? []), a.id] }); toast.success('Foto enviada. Salve o rascunho para vinculá-la ao local.'); },
+    onSuccess: (a) => { onChange({ ...l, fotos: [...(l.fotos ?? []), a.id] }); toast.success('Foto enviada.', 'Ela é vinculada ao local no próximo salvamento automático.'); },
     onError: (e) => toast.error('Não foi possível enviar a foto', apiErrorMessage(e)),
   });
   return (
@@ -94,33 +98,62 @@ export function DemarcacaoPage() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['demarcacao', demarcacaoId], queryFn: () => demarcacoesApi.get(demarcacaoId), enabled: !nova });
-  const [c, setC] = useState<Partial<ConteudoDemarcacao>>(vazio());
-  const [versao, setVersao] = useState(1);
+  const { user } = useAuth();
   const [assinando, setAssinando] = useState(false);
   const [adendoAberto, setAdendoAberto] = useState(false);
   const [motivo, setMotivo] = useState('');
   const [texto, setTexto] = useState('');
-  useEffect(() => { if (q.data) { setC(q.data.conteudo); setVersao(q.data.versao); } }, [q.data]);
 
   const d = q.data;
   const assinada = d?.status === 'ASSINADA';
-  const editavel = nova || (d?.status === 'RASCUNHO');
+  // Só o autor edita (a API já recusa os demais; sem esta trava o salvamento automático tentaria e falharia em loop).
+  const editavel = nova || (d?.status === 'RASCUNHO' && d.realizadaPor === user?.id);
   const revalidar = () => { void qc.invalidateQueries({ queryKey: ['demarcacao', demarcacaoId] }); void qc.invalidateQueries({ queryKey: ['demarcacoes', pacienteId] }); };
+
+  // R2c: rascunho protegido. Na "nova" não há registro ainda: começa vazio e só é criado pelo botão (sem automático).
+  const novaSintetica = useMemo(() => ({ conteudo: vazio(), versao: 0 }) as unknown as Demarcacao, []);
+  const rascunho = useRascunhoProtegido<Partial<ConteudoDemarcacao>, Demarcacao>({
+    chave: demarcacaoId,
+    servidor: nova ? novaSintetica : d,
+    extrair: (x) => x.conteudo,
+    versaoDe: (x) => x.versao,
+    salvar: (f, v) => demarcacoesApi.salvar(demarcacaoId, f, v),
+    buscar: async () => (await q.refetch()).data,
+    ehConflito: (e) => (e as AxiosError)?.response?.status === 409,
+    ativo: !nova && editavel && !assinando,
+    podeSalvar: (f) => validarConteudoDemarcacao(f, false).length === 0,
+    aoSalvar: () => void qc.invalidateQueries({ queryKey: ['demarcacoes', pacienteId] }),
+  });
+  const c = rascunho.form ?? vazio();
+  const setC = (novo: Partial<ConteudoDemarcacao>) => rascunho.setForm(novo);
   const conflito = (e: unknown, titulo: string) => {
-    if ((e as AxiosError)?.response?.status === 409) { toast.error('Alterada em outra tela', 'Recarregue a demarcação antes de continuar.'); revalidar(); } else toast.error(titulo, apiErrorMessage(e));
+    if (e instanceof RascunhoEmConflitoError || (e as AxiosError)?.response?.status === 409) {
+      // NÃO recarrega por cima do texto: o aviso no topo deixa o enfermeiro escolher a versão.
+      setAssinando(false);
+      toast.error('Alterada em outra tela', 'Seu texto foi mantido nesta tela. Nada foi gravado.');
+    } else toast.error(titulo, apiErrorMessage(e));
   };
+  const resolverConflito = useMutation({
+    mutationFn: async (manter: boolean) => {
+      if (manter) await rascunho.gravarMeuTextoPorCima();
+      else await rascunho.recarregarDoServidor();
+    },
+    onSuccess: (_r, manter) => toast.success(manter ? 'Texto desta tela gravado.' : 'Versão atual carregada.'),
+    onError: (e) => conflito(e, 'Erro ao resolver o conflito'),
+  });
   const criar = useMutation({
     mutationFn: () => demarcacoesApi.create(pacienteId, c),
     onSuccess: (n) => { toast.success('Rascunho criado.'); void qc.invalidateQueries({ queryKey: ['demarcacoes', pacienteId] }); nav(`/pacientes/${pacienteId}/demarcacoes/${n.id}`, { replace: true }); },
     onError: (e) => toast.error('Erro ao criar a demarcação', apiErrorMessage(e)),
   });
   const salvar = useMutation({
-    mutationFn: () => demarcacoesApi.salvar(demarcacaoId, c, versao),
-    onSuccess: (n) => { setVersao(n.versao); toast.success('Rascunho salvo.'); revalidar(); },
+    mutationFn: () => rascunho.salvarAgora(),
+    onSuccess: () => toast.success('Rascunho salvo.'),
     onError: (e) => conflito(e, 'Erro ao salvar o rascunho'),
   });
   const assinar = useMutation({
-    mutationFn: async () => { const s = await demarcacoesApi.salvar(demarcacaoId, c, versao); setVersao(s.versao); return demarcacoesApi.assinar(demarcacaoId, s.versao); },
+    // R2c: espera o salvamento automático em andamento e grava o que falta; assina a versão certa.
+    mutationFn: async () => demarcacoesApi.assinar(demarcacaoId, await rascunho.salvarAgora()),
     onSuccess: () => { setAssinando(false); toast.success('Demarcação assinada.'); revalidar(); },
     onError: (e) => conflito(e, 'Erro ao assinar'),
   });
@@ -150,6 +183,14 @@ export function DemarcacaoPage() {
           {d?.integridade === 'VALIDA' && <span className="flex items-center gap-1 text-muted-foreground"><ShieldCheck className="h-4 w-4" /> Selo de integridade confere (não é assinatura digital)</span>}
           {d?.assinatura && <span className="text-muted-foreground">Assinada em {dayjs(d.assinatura.dataAssinatura).format('DD/MM/YYYY HH:mm')} · {d.assinatura.coren}</span>}
         </div>
+      )}
+      {rascunho.estado === 'conflito' && (
+        <AvisoConflitoRascunho
+          registro="demarcação"
+          ocupado={resolverConflito.isPending}
+          onCarregarServidor={() => resolverConflito.mutate(false)}
+          onGravarPorCima={() => resolverConflito.mutate(true)}
+        />
       )}
       {assinada && d?.integridade === 'FALHA' && (
         <div role="alert" className="flex items-center gap-3 rounded-lg border-2 border-destructive bg-destructive/10 p-3 text-sm font-medium text-destructive">
@@ -214,7 +255,8 @@ export function DemarcacaoPage() {
               <Button disabled={errosRascunho.length > 0 || criar.isPending} onClick={() => criar.mutate()}>Criar rascunho</Button>
             ) : (
               <>
-                <Button variant="outline" disabled={errosRascunho.length > 0 || salvar.isPending} onClick={() => salvar.mutate()}>Salvar rascunho</Button>
+                <IndicadorRascunho estado={rascunho.estado} ultimoSalvoEm={rascunho.ultimoSalvoEm} />
+                <Button variant="outline" disabled={errosRascunho.length > 0 || salvar.isPending || rascunho.estado === 'conflito'} onClick={() => salvar.mutate()}>Salvar rascunho</Button>
                 <Button disabled={errosAssinar.length > 0 || assinar.isPending} onClick={() => setAssinando(true)}>Assinar</Button>
               </>
             )}

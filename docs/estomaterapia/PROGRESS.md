@@ -8,8 +8,8 @@ Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux
 ## Current state (2026-12-15)
 - Stages 1–4, 5a, 5b, 5c, 5d and R1 are DONE and merged into `estomaterapia/integracao` (PRs #18–#25, #27–#36; integracao HEAD 6a46b65 =
   merge of #35). #33 = handoff docs, #34 = mongoose 8.24.7, #36 = mongodb+srv guard + dated audit exception.
-- Stage R2 in progress, one PR per slice. R2a (attachment integrity) merged (#37, integracao 56d1fdd). R2b (post-signature pending
-  center) on branch `estomaterapia/r2b-pendencias`, PR open (see "Stage R2").
+- Stage R2 in progress, one PR per slice. R2a (attachment integrity) merged (#37). R2b (post-signature pending center) merged (#39,
+  integracao bbd2820). R2c (protected draft) on branch `estomaterapia/r2c-rascunho-protegido`, PR open (see "Stage R2").
 - `main` contains the new base through the accidental merge #26, with NO deploy. Production = 7520a9b = branch `producao/2026-10-21`.
   NEVER deploy from `main` before Phase 4.
 - Infrastructure target changed on 2026-11-25: Hostinger VPS + Coolify (see INFRASTRUCTURE DECISION). Execution has no date yet; until then
@@ -51,7 +51,8 @@ All PRs below are MERGED into `estomaterapia/integracao` (except #26, which went
 | #32 | R1 — reliability | External-review fixes + owner decisions A/B/C — see "Stage R1" below. |
 | #33–#36 | docs / security / 5d | #33 handoff docs; #34 mongoose 8.24.0 -> 8.24.7; #35 = 5d merged; #36 mongodb+srv guard (GHSA-qmhq-mh7j-xr7c, exception valid to 2027-03-31). |
 | #37 | R2a — attachment integrity | Server-side hash on a definitive copy + manifest in the seal. See "Stage R2" below. |
-| R2b | R2 — post-signature pending center | PR open. See "Stage R2" below. |
+| #39 | R2b — post-signature pending center | `/pendencias` + idempotent audit re-record routes. See "Stage R2" below. |
+| R2c | R2 — protected draft | PR open. See "Stage R2" below. |
 
 - CLASSIFICATION MEANING (corrected in 5b, confirmed by Erico): IU = incontinência urinária E anal; FA = feridas; OT = ostomias.
   Stage 2 had recorded FA = "incontinência fecal" and OT = "outras áreas" (a deduction). Enum values/data unchanged.
@@ -70,10 +71,10 @@ API entry point, GitHub Actions deploy workflows. Any later mention of them in t
 
 ## NEXT ACTIONS (in order)
 a) 5d merged (#35). Stage 5e (itemised instruments: OST/DET, SACS, Stoma-QOL, OAI-23) waits for the compendium package (item c).
-b) **Stage R2 — reliability** (one PR per slice; R2a = PR open):
+b) **Stage R2 — reliability** (one PR per slice):
    - ~~real attachment integrity~~ → R2a (#37);
-   - ~~post-signature pending center~~ → R2b;
-   - protected draft with automatic server-side saving;
+   - ~~post-signature pending center~~ → R2b (#39);
+   - ~~protected draft~~ → R2c;
    - consultation completeness policy (clinical decision by Erico);
    - return plan once written in the new system;
    - consent by purpose and version.
@@ -261,3 +262,26 @@ right consultation. Now:
   nurse rows link to the record; ADMIN rows have no link. e2e route matrix and API authorization matrix updated.
 - No new index: the query is clinic-scoped (`{clinicaId, status, $or…}`) and pending records are rare. If it ever gets slow, a
   `{clinicaId: 1, status: 1}` index covers it (create it manually in Atlas/VPS — autoIndex is dev only).
+
+### R2c — protected draft (web only; consultation and pre-operative marking)
+Before: the draft only reached the server on "Salvar rascunho"; after saving, the page refetched the record and OVERWROTE the form (text
+typed during the save was lost); closing the tab or leaving the page lost everything silently; a 409 on the marking page reloaded the
+record over the user's text.
+Now `apps/web/src/lib/useRascunhoProtegido.ts` (used by `ConsultaEnfermagemPage` and `DemarcacaoPage`):
+- server autosave 3 s after the LAST change (debounce); never signs; only when the user can edit (author, draft, no signing dialog open)
+  and the client validation passes (no 400 loops);
+- the form belongs to the user: server data only enters on first load, when the page is clean AND the server has a NEWER version
+  (another tab saved), or on explicit reload. Refetches after our own save (same version) never touch the form;
+- saves are serialized (never two PATCH with the same version). `salvarAgora()` waits for the in-flight save and returns the final
+  version — signing uses it (an unchanged draft is no longer re-saved before signing);
+- 409: autosave stops, text kept; banner offers "load the other version (discards this text)" or "keep this text (writes over)" — the
+  latter fetches the current version and saves the local text on top of it (same author in both tabs: only the author edits);
+- network error: "erro" state, automatic retry after 10 s;
+- closing/reloading the tab with unsaved changes: browser prompt (`beforeunload`). Leaving the page inside the app: the pending draft is
+  sent on unmount (BrowserRouter has no navigation blocker); if that save fails a toast says so. Switching records resets everything
+  first, so one record's text can never be saved into another;
+- status indicator next to the buttons: Salvo às HH:mm / Alterações não salvas / Salvando… / Não foi possível salvar / conflito.
+- No clinical content in localStorage/sessionStorage (shared clinic computers).
+- The marking page now only edits when the user is the author (the API already refused others; without this the autosave would loop on 403).
+Notes: no API change. Every save still writes one `*_UPDATED` audit event, so autosave means one event per typing pause (well under the
+300 req/min global throttle). If the audit volume becomes a problem, coalescing is an API change for later.

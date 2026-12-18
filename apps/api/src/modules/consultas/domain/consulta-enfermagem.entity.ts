@@ -11,8 +11,9 @@ export enum StatusConsulta {
 }
 
 /** Áreas dos módulos da Avaliação: definidas no pacote compartilhado (API e web usam o mesmo). */
-import { AreaModuloAvaliacao } from '../../../../../../packages/shared/src/consulta';
+import { AreaModuloAvaliacao, type MarcacaoFalta } from '../../../../../../packages/shared/src/consulta';
 export { AreaModuloAvaliacao };
+export type { MarcacaoFalta };
 
 /** Módulo da Avaliação: união discriminada por `area`; `dados` é validado pela definição registrada para a área. */
 export interface ModuloAvaliacao {
@@ -175,6 +176,8 @@ export interface ConsultaEnfermagem {
   identificacoesEstomas?: IdentificacaoEstomaRegistrada[];
   /** R2a: anexos confirmados na hora da assinatura (SHA-256 verificado no servidor). Entra no selo. */
   manifestoAnexos?: ItemManifestoAnexo[];
+  /** R2d: itens-chave vazios marcados na assinatura ("não se aplica" / "não realizado" + motivo). Entra no selo. */
+  completude?: MarcacaoFalta[];
   /** O evento de auditoria da assinatura não foi gravado; é regravado na próxima leitura. */
   auditoriaAssinaturaPendente?: boolean;
   criadoEm: Date;

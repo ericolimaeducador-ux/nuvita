@@ -37,6 +37,11 @@ const assinada = {
   adendos: [{ id: 'a1', consultaId: 'c1', numero: 1, autorId: 'enf-autor', motivo: 'Correção da anotação', texto: 'texto do adendo', criadoEm: '2026-11-05T13:00:00.000Z' }],
 };
 
+// R2d: marca todos os itens-chave vazios como "Não se aplica" no diálogo de assinatura.
+async function marcarTodosNaoSeAplica(dialogo: HTMLElement, user: ReturnType<typeof userEvent.setup>) {
+  for (const r of within(dialogo).getAllByRole('radio', { name: 'Não se aplica' })) await user.click(r);
+}
+
 function montar() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -100,10 +105,11 @@ describe('ConsultaEnfermagemPage', () => {
     await waitFor(() => expect(campo).toHaveValue('220,00'));
     await user.clear(campo);
     await user.type(campo, '180,50');
+    await marcarTodosNaoSeAplica(dialogo, user);
     await user.click(within(dialogo).getByRole('button', { name: 'Assinar' }));
 
     // R2c: rascunho sem alteração não é regravado; assina a versão lida.
-    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: false, valorCentavos: 18050 }, 3));
+    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: false, valorCentavos: 18050 }, 3, expect.any(Array)));
     expect(mocks.salvarRascunho).not.toHaveBeenCalled();
   });
 
@@ -115,8 +121,9 @@ describe('ConsultaEnfermagemPage', () => {
     await user.type(await screen.findByLabelText('Evolução'), 'x');
     await user.click(screen.getByRole('button', { name: 'Assinar consulta' }));
     await user.click(within(await screen.findByRole('dialog')).getByLabelText('Incluída em pacote — não cobrar'));
+    await marcarTodosNaoSeAplica(screen.getByRole('dialog'), user);
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Assinar' }));
-    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: true }, 4));
+    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: true }, 4, expect.any(Array)));
     expect(mocks.salvarRascunho).toHaveBeenCalledTimes(1);
     expect(mocks.salvarRascunho.mock.invocationCallOrder[0]).toBeLessThan(mocks.assinar.mock.invocationCallOrder[0]);
   });
@@ -129,9 +136,10 @@ describe('ConsultaEnfermagemPage', () => {
     const dialogo = await screen.findByRole('dialog');
     await user.click(within(dialogo).getByLabelText('Incluída em pacote — não cobrar'));
     expect(within(dialogo).queryByLabelText('Valor (R$)')).not.toBeInTheDocument();
+    await marcarTodosNaoSeAplica(dialogo, user);
     await user.click(within(dialogo).getByRole('button', { name: 'Assinar' }));
 
-    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: true }, 3));
+    await waitFor(() => expect(mocks.assinar).toHaveBeenCalledWith('c1', { incluidaEmPacote: true }, 3, expect.any(Array)));
   });
 
   it('consulta assinada: somente leitura, lista de adendos e "Adicionar adendo" (motivo mínimo de 10)', async () => {
@@ -241,5 +249,71 @@ describe('ConsultaEnfermagemPage', () => {
     expect(await screen.findByLabelText('Dados subjetivos (entrevista)')).toHaveAttribute('readonly');
     expect(screen.queryByRole('button', { name: 'Salvar rascunho' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Assinar consulta' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ConsultaEnfermagemPage — R2d completude na assinatura', () => {
+  beforeEach(() => {
+    Object.values(mocks).forEach((m) => typeof m === 'function' && (m as ReturnType<typeof vi.fn>).mockReset());
+    mocks.userId.atual = 'enf-autor';
+    mocks.get.mockResolvedValue(rascunho);
+    mocks.config.mockResolvedValue({ valorConsultaCentavos: 22000 });
+    mocks.paciente.mockResolvedValue({ id: 'p1', classificacoes: ['FA'] });
+    mocks.listarAnexos.mockResolvedValue([]);
+    mocks.assinar.mockResolvedValue(assinada);
+  });
+
+  it('lista os itens-chave vazios (incluindo o módulo da classificação), trava "Assinar" até marcar e envia as marcações', async () => {
+    const user = userEvent.setup();
+    montar();
+    await user.click(await screen.findByRole('button', { name: 'Assinar consulta' }));
+    const dialogo = await screen.findByRole('dialog');
+    await user.click(within(dialogo).getByLabelText('Incluída em pacote — não cobrar'));
+    // Fixture: subjetivo, objetivo e diagnóstico preenchidos; paciente FA sem módulo de feridas.
+    const grupos = within(dialogo).getAllByRole('group').map((g) => g.getAttribute('aria-label')).filter(Boolean);
+    expect(grupos).toEqual(['Módulo de feridas', 'Prescrição de enfermagem', 'Evolução']);
+    expect(within(dialogo).getByText('Itens não preenchidos (3)')).toBeInTheDocument();
+    const assinar = within(dialogo).getByRole('button', { name: 'Assinar' });
+    expect(assinar).toBeDisabled();
+
+    await marcarTodosNaoSeAplica(dialogo, user);
+    const ferida = within(dialogo).getByRole('group', { name: 'Módulo de feridas' });
+    await user.click(within(ferida).getByRole('radio', { name: 'Não realizado' }));
+    expect(assinar).toBeDisabled();
+    expect(within(ferida).getByText('Mínimo de 10 caracteres.')).toBeInTheDocument();
+    await user.type(within(ferida).getByLabelText(/Por que não foi realizado/), 'curativo oclusivo, não removido');
+    expect(assinar).toBeEnabled();
+    await user.click(assinar);
+
+    await waitFor(() => expect(mocks.assinar).toHaveBeenCalled());
+    const completude = mocks.assinar.mock.calls[0][3];
+    expect(completude).toContainEqual({ item: 'MODULO_FERIDA', situacao: 'NAO_REALIZADO', motivo: 'curativo oclusivo, não removido' });
+    expect(completude).toContainEqual({ item: 'EVOLUCAO', situacao: 'NAO_SE_APLICA' });
+    expect(completude).toHaveLength(3);
+  });
+
+  it('o que foi preenchido no formulário sai da lista (a checagem é sobre o texto da tela)', async () => {
+    const user = userEvent.setup();
+    montar();
+    await user.click(await screen.findByRole('button', { name: '5. Evolução' }));
+    await user.type(await screen.findByLabelText('Evolução'), 'evolui bem');
+    await user.click(screen.getByRole('button', { name: 'Assinar consulta' }));
+    const dialogo = await screen.findByRole('dialog');
+    expect(within(dialogo).queryByRole('group', { name: 'Evolução' })).not.toBeInTheDocument();
+    expect(within(dialogo).getByRole('group', { name: 'Prescrição de enfermagem' })).toBeInTheDocument();
+  });
+
+  it('consulta assinada mostra as marcações registradas na assinatura', async () => {
+    mocks.get.mockResolvedValue({
+      ...assinada,
+      completude: [
+        { item: 'MODULO_FERIDA', situacao: 'NAO_REALIZADO', motivo: 'curativo oclusivo, não removido' },
+        { item: 'EVOLUCAO', situacao: 'NAO_SE_APLICA' },
+      ],
+    });
+    montar();
+    const secao = await screen.findByRole('region', { name: 'Itens marcados na assinatura' });
+    expect(secao).toHaveTextContent('Módulo de feridas: Não realizado — curativo oclusivo, não removido');
+    expect(secao).toHaveTextContent('Evolução: Não se aplica');
   });
 });

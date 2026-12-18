@@ -2,6 +2,7 @@ import {
   AdendoConsulta,
   AnexoConsulta,
   ItemManifestoAnexo,
+  MarcacaoFalta,
   AssinaturaConsulta,
   CobrancaConsulta,
   ConsultaEnfermagem,
@@ -48,6 +49,7 @@ export interface ConsultaRepository {
     identificacoesLesoes?: IdentificacaoLesaoRegistrada[],
     identificacoesEstomas?: IdentificacaoEstomaRegistrada[],
     manifestoAnexos?: ItemManifestoAnexo[],
+    completude?: MarcacaoFalta[],
   ): Promise<ConsultaEnfermagem | null>;
   /** Marca/limpa a pendência de auditoria da assinatura (consulta assinada). */
   marcarAuditoriaAssinatura(clinicaId: string, id: string, pendente: boolean): Promise<void>;

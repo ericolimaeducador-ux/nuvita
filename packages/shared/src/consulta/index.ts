@@ -10,3 +10,4 @@ export * from './estoma';
 export * from './modulo-ostomia';
 export * from './demarcacao';
 export * from './direito9';
+export * from './completude';

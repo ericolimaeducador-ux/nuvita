@@ -1331,6 +1331,8 @@ export interface ConsultaEnfermagem {
   /** R1: versão do rascunho (salvar e assinar exigem a versão lida; divergente -> 409). */
   versao: number;
   /** R1: selo de integridade (HMAC do servidor) recalculado na leitura de consulta assinada. NÃO é assinatura digital. */
+  /** R2d: itens-chave vazios marcados na assinatura (entra no selo). */
+  completude?: import('@shared/consulta').MarcacaoFalta[];
   integridade?: 'VALIDA' | 'FALHA';
   /** R1: identificação das lesões avaliadas, como estava na assinatura. */
   identificacoesLesoes?: IdentificacaoLesaoRegistrada[];

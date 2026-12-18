@@ -41,6 +41,7 @@ import {
   validarVinculoDemarcacao,
 } from '../../../../../../packages/shared/src/consulta';
 import { ClassificacaoArea } from '../../../../../../packages/shared/src/paciente';
+import { ItemCompletude, SituacaoFalta, itensFaltantes, validarMarcacoesFalta } from '../../../../../../packages/shared/src/consulta/completude';
 import { MAX_DOCUMENT_SIZE_BYTES } from '../../documentos/documentos.constants';
 import { ConsultaMongoRepository } from '../infrastructure/mongo/consulta-mongo.repository';
 import { ConsultasController } from '../presentation/consultas.controller';
@@ -119,12 +120,12 @@ function consultasEmMemoria() {
       if (pendente) c.auditoriaAssinaturaPendente = true;
       else delete c.auditoriaAssinaturaPendente;
     },
-    async assinar(clinicaId, id, autorId, versao, assinatura, cobranca, identificacoesLesoes, identificacoesEstomas, manifestoAnexos) {
+    async assinar(clinicaId, id, autorId, versao, assinatura, cobranca, identificacoesLesoes, identificacoesEstomas, manifestoAnexos, completude) {
       // R1: simula outra tela salvando ENTRE a leitura e a gravação condicional da assinatura.
       if (repo.aoAssinar) { const f = repo.aoAssinar; repo.aoAssinar = undefined; await f(); }
       const c = consultas.find((x) => x.id === id && x.clinicaId === clinicaId && x.enfermeiroId === autorId && x.status === StatusConsulta.RASCUNHO && x.versao === versao);
       if (!c) return null;
-      Object.assign(c, { status: StatusConsulta.ASSINADA, assinatura, cobranca, ...(identificacoesLesoes ? { identificacoesLesoes } : {}), ...(identificacoesEstomas ? { identificacoesEstomas } : {}), ...(manifestoAnexos ? { manifestoAnexos } : {}) });
+      Object.assign(c, { status: StatusConsulta.ASSINADA, assinatura, cobranca, ...(identificacoesLesoes ? { identificacoesLesoes } : {}), ...(identificacoesEstomas ? { identificacoesEstomas } : {}), ...(manifestoAnexos ? { manifestoAnexos } : {}), ...(completude ? { completude } : {}) });
       return { ...c };
     },
     async atualizarCobranca(clinicaId, id, cobranca) {
@@ -361,17 +362,32 @@ function montar(opts: { coren?: string | null; valorPadrao?: number; modulos?: M
     estomasService,
   );
   const eventos = () => auditCreate.mock.calls.map((x) => x[0].event);
-  return { service, lesoesService, estomasService, les, est, dem, c, cob, auditCreate, eventos };
+  return { service, lesoesService, estomasService, les, est, dem, c, cob, auditCreate, eventos, pacientes };
 }
 
 /** Salva/assina com a versão GRAVADA (o que a tela faria depois de ler a consulta). */
-type Montado = { service: ConsultasService; c: { consultas: ConsultaEnfermagem[] } };
+type Montado = {
+  service: ConsultasService;
+  c: { consultas: ConsultaEnfermagem[] };
+  pacientes: { classificacoesDoPaciente: (clinicaId: string, pacienteId: string) => Promise<ClassificacaoArea[] | null> };
+};
 const versaoDe = (m: Montado, id: string) => m.c.consultas.find((x) => x.id === id)?.versao ?? 1;
 function salvarAtual(m: Montado, id: string, dto: object, quem: ConsultaRequestContext) {
   return m.service.atualizarRascunho(id, { ...dto, versao: versaoDe(m, id) } as UpdateConsultaDto, quem);
 }
-function assinarAtual(m: Montado, id: string, dto: Pick<AssinarConsultaDto, 'cobranca'>, clinicaId: string | undefined, quem: ConsultaRequestContext) {
-  return m.service.assinar(id, { ...dto, versao: versaoDe(m, id) } as AssinarConsultaDto, clinicaId, quem);
+// R2d: como a tela faz, marca como "não se aplica" todo item-chave vazio — a menos que o teste mande `completude`.
+async function assinarAtual(
+  m: Montado,
+  id: string,
+  dto: Pick<AssinarConsultaDto, 'cobranca'> & { completude?: unknown[] },
+  clinicaId: string | undefined,
+  quem: ConsultaRequestContext,
+) {
+  const atual = m.c.consultas.find((x) => x.id === id);
+  const classificacoes = atual ? await m.pacientes.classificacoesDoPaciente(atual.clinicaId, atual.pacienteId) : null;
+  const completude =
+    'completude' in dto ? dto.completude : atual ? itensFaltantes(atual, classificacoes).map((item) => ({ item, situacao: SituacaoFalta.NAO_SE_APLICA })) : undefined;
+  return m.service.assinar(id, { ...dto, completude, versao: versaoDe(m, id) } as AssinarConsultaDto, clinicaId, quem);
 }
 
 // R2a: bytes iniciais de cada formato (o fake de storage devolve o "arquivo honesto" que foi presignado).
@@ -1313,7 +1329,12 @@ describe('R1.1 — assinatura não pode selar conteúdo diferente do gravado', (
       await m.service.atualizarRascunho(c.id, { evolucao: { texto: 'conteudo B salvo em outra tela' }, versao } as never, AUTOR);
     };
     const resultado = await m.service
-      .assinar(c.id, { cobranca: { incluidaEmPacote: true }, versao } as never, undefined, AUTOR)
+      .assinar(
+        c.id,
+        { cobranca: { incluidaEmPacote: true }, versao, completude: itensFaltantes(m.c.consultas[0], [ClassificacaoArea.IU]).map((item) => ({ item, situacao: SituacaoFalta.NAO_SE_APLICA })) } as never,
+        undefined,
+        AUTOR,
+      )
       .then(() => 'assinou', (e: unknown) => e);
     const gravada = m.c.consultas[0];
     if (resultado === 'assinou') {
@@ -1342,7 +1363,7 @@ describe('R1.1 — versão do rascunho, selo de integridade e pendências pós-a
   it('ordem inversa: assinatura grava primeiro -> o salvamento da outra tela recebe 409 e o selo confere', async () => {
     const m = montar();
     const c = await m.service.criar(dtoBase(), AUTOR);
-    await m.service.assinar(c.id, { cobranca: { incluidaEmPacote: true }, versao: 1 }, undefined, AUTOR);
+    await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR);
     await expect(m.service.atualizarRascunho(c.id, { evolucao: { texto: 'B' }, versao: 1 }, AUTOR)).rejects.toBeInstanceOf(ConflictException);
     const lida = await m.service.obter(c.id, undefined, AUTOR);
     expect(lida.integridade).toBe('VALIDA');
@@ -2083,5 +2104,121 @@ describe('R2b — regravar a auditoria pendente da assinatura (rota da central)'
     await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true } }, undefined, AUTOR);
     await expect(m.service.regravarAuditoriaAssinatura(c.id, undefined, AUTOR)).resolves.toEqual({ consultaId: c.id, auditoriaPendente: true });
     await expect(m.service.regravarAuditoriaAssinatura(c.id, undefined, ADMIN)).rejects.toBeInstanceOf(ForbiddenException);
+  });
+});
+
+// ======================================================================================================================
+// R2d — política de completude: item-chave vazio precisa ser marcado na assinatura; a marcação fica gravada e selada.
+// ======================================================================================================================
+describe('R2d — completude na assinatura da consulta', () => {
+  const NSA = SituacaoFalta.NAO_SE_APLICA;
+  const NR = SituacaoFalta.NAO_REALIZADO;
+  // dtoBase + classificação IU: faltam módulo de incontinência, prescrição e evolução.
+  const marcacoesBase = [
+    { item: 'MODULO_INCONTINENCIA', situacao: NR, motivo: '  paciente recusou o exame hoje  ' },
+    { item: 'PRESCRICAO', situacao: NSA },
+    { item: 'EVOLUCAO', situacao: NSA },
+  ];
+
+  it('sem marcar os itens vazios -> 422 listando cada um; nada é gravado', async () => {
+    const m = montar();
+    const c = await m.service.criar(dtoBase(), AUTOR);
+    const erro = await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true }, completude: [] }, undefined, AUTOR).catch((e: unknown) => e);
+    expect(erro).toBeInstanceOf(UnprocessableEntityException);
+    const msg = (erro as Error).message;
+    expect(msg).toMatch(/MODULO_INCONTINENCIA/);
+    expect(msg).toMatch(/PRESCRICAO/);
+    expect(msg).toMatch(/EVOLUCAO/);
+    expect(msg).not.toMatch(/DIAGNOSTICO|DADOS_SUBJETIVOS/);
+    expect(m.c.consultas[0].status).toBe(StatusConsulta.RASCUNHO);
+  });
+
+  it('marcações válidas: assina, grava normalizado (motivo aparado, ordem das etapas), entra no selo; adulterar -> FALHA', async () => {
+    const m = montar();
+    const c = await m.service.criar(dtoBase(), AUTOR);
+    await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true }, completude: [...marcacoesBase].reverse() }, undefined, AUTOR);
+    const gravada = m.c.consultas[0];
+    expect(gravada.completude).toEqual([
+      { item: 'MODULO_INCONTINENCIA', situacao: NR, motivo: 'paciente recusou o exame hoje' },
+      { item: 'PRESCRICAO', situacao: NSA },
+      { item: 'EVOLUCAO', situacao: NSA },
+    ]);
+    expect((await m.service.obter(c.id, undefined, COLEGA)).integridade).toBe('VALIDA');
+    const ev = m.auditCreate.mock.calls.find((x) => x[0].event === AuditEvent.CONSULTA_ENFERMAGEM_SIGNED)![0];
+    expect(ev.metadata).toMatchObject({ faltasMarcadas: 3 });
+    expect(JSON.stringify(ev)).not.toMatch(/recusou/);
+
+    gravada.completude![0] = { item: ItemCompletude.MODULO_INCONTINENCIA, situacao: NSA };
+    expect((await m.service.obter(c.id, undefined, COLEGA)).integridade).toBe('FALHA');
+  });
+
+  it('"não realizado" exige motivo de 10+; "não se aplica" não aceita motivo; item preenchido não pode ser marcado; item repetido/estranho recusado', async () => {
+    const m = montar();
+    const c = await m.service.criar(dtoBase(), AUTOR);
+    const tentar = (completude: unknown[]) => assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true }, completude }, undefined, AUTOR);
+    const resto = marcacoesBase.slice(1);
+    await expect(tentar([{ item: 'MODULO_INCONTINENCIA', situacao: NR, motivo: 'curto' }, ...resto])).rejects.toThrow(/minimo de 10/);
+    await expect(tentar([{ item: 'MODULO_INCONTINENCIA', situacao: NSA, motivo: 'qualquer coisa' }, ...resto])).rejects.toThrow(/nao leva motivo/);
+    await expect(tentar([...marcacoesBase, { item: 'DIAGNOSTICO', situacao: NSA }])).rejects.toThrow(/DIAGNOSTICO esta preenchido/);
+    await expect(tentar([...marcacoesBase, { item: 'EVOLUCAO', situacao: NSA }])).rejects.toThrow(/mais de uma vez/);
+    await expect(tentar([...resto, { item: 'MODULO_INCONTINENCIA', situacao: 'TALVEZ' }])).rejects.toThrow(/situacao: invalida/);
+    await expect(tentar([...resto, { item: 'MODULO_INCONTINENCIA', situacao: NSA, extra: 1 }])).rejects.toThrow(/campos nao permitidos/);
+    expect(m.c.consultas[0].status).toBe(StatusConsulta.RASCUNHO);
+  });
+
+  it('consulta completa: assina sem marcação e sem campo `completude` (selo idêntico ao de antes da R2d)', async () => {
+    const m = montar({ classificacoes: [] });
+    const c = await m.service.criar(
+      dtoBase({ planejamento: { prescricaoEnfermagem: ['orientar ingesta hídrica'] }, evolucao: { texto: 'evolui bem' } } as never),
+      AUTOR,
+    );
+    await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true }, completude: [] }, undefined, AUTOR);
+    expect(m.c.consultas[0].status).toBe(StatusConsulta.ASSINADA);
+    expect(m.c.consultas[0]).not.toHaveProperty('completude');
+  });
+
+  it('módulo exigido conforme a classificação ATUAL do paciente (FA + OT -> ferida e ostomia)', async () => {
+    const m = montar({ classificacoes: [ClassificacaoArea.FA, ClassificacaoArea.OT] });
+    const c = await m.service.criar(dtoBase(), AUTOR);
+    const erro = await assinarAtual(m, c.id, { cobranca: { incluidaEmPacote: true }, completude: [] }, undefined, AUTOR).catch((e: Error) => e.message);
+    expect(erro).toMatch(/MODULO_FERIDA/);
+    expect(erro).toMatch(/MODULO_OSTOMIA/);
+    expect(erro).not.toMatch(/MODULO_INCONTINENCIA/);
+  });
+});
+
+describe('R2d — itensFaltantes / validarMarcacoesFalta (regra compartilhada API + web)', () => {
+  const completa = {
+    avaliacao: { dadosSubjetivos: 's', dadosObjetivos: 'o', modulos: [{ area: 'INCONTINENCIA_ANAL', dados: { anamnese: { queixa: 'x' } } }] },
+    diagnosticos: [{ texto: 'd' }],
+    planejamento: { prescricaoEnfermagem: ['p'] },
+    evolucao: { texto: 'e' },
+  };
+
+  it('campos-chave: espaços contam como vazio; listas precisam de ao menos 1 item com texto', () => {
+    expect(itensFaltantes(completa, [ClassificacaoArea.IU])).toEqual([]);
+    expect(
+      itensFaltantes({ avaliacao: { dadosSubjetivos: '  ', dadosObjetivos: null }, diagnosticos: [{ texto: ' ' }], planejamento: { prescricaoEnfermagem: ['', '  '] }, evolucao: {} }, []),
+    ).toEqual(['DADOS_SUBJETIVOS', 'DADOS_OBJETIVOS', 'DIAGNOSTICO', 'PRESCRICAO', 'EVOLUCAO']);
+    expect(itensFaltantes({}, null)).toEqual(['DADOS_SUBJETIVOS', 'DADOS_OBJETIVOS', 'DIAGNOSTICO', 'PRESCRICAO', 'EVOLUCAO']);
+  });
+
+  it('módulo: IU aceita urinário OU anal; módulo adicionado mas vazio conta como faltante; sem classificação não exige', () => {
+    const semModulo = { ...completa, avaliacao: { ...completa.avaliacao, modulos: [] } };
+    expect(itensFaltantes(semModulo, [ClassificacaoArea.IU])).toEqual(['MODULO_INCONTINENCIA']);
+    const vazio = { ...completa, avaliacao: { ...completa.avaliacao, modulos: [{ area: 'IU', dados: { anamnese: { queixa: '  ' }, lista: [] } }] } };
+    expect(itensFaltantes(vazio, [ClassificacaoArea.IU])).toEqual(['MODULO_INCONTINENCIA']);
+    const urinario = { ...completa, avaliacao: { ...completa.avaliacao, modulos: [{ area: 'IU', dados: { testeAbsorvente: { realizado: false } } }] } };
+    expect(itensFaltantes(urinario, [ClassificacaoArea.IU])).toEqual([]);
+    expect(itensFaltantes(semModulo, [])).toEqual([]);
+    expect(itensFaltantes(completa, [ClassificacaoArea.FA])).toEqual(['MODULO_FERIDA']);
+  });
+
+  it('validar: lista ausente equivale a vazia; não-lista recusada; resultado só com marcações válidas', () => {
+    expect(validarMarcacoesFalta([], undefined)).toEqual({ erros: [], marcacoes: [] });
+    expect(validarMarcacoesFalta([], { item: 'EVOLUCAO' }).erros).toEqual(['completude: deve ser uma lista']);
+    const r = validarMarcacoesFalta([ItemCompletude.EVOLUCAO], [{ item: 'EVOLUCAO', situacao: 'NAO_REALIZADO', motivo: 'x'.repeat(501) }]);
+    expect(r.erros[0]).toMatch(/maximo de 500/);
+    expect(r.marcacoes).toEqual([]);
   });
 });

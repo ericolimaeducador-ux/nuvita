@@ -23,6 +23,9 @@ import { useAuth } from '@/auth/AuthContext';
 import { centavosParaInput, reaisParaCentavos } from '@/lib/dinheiro';
 import { RascunhoEmConflitoError, useRascunhoProtegido } from '@/lib/useRascunhoProtegido';
 import { AvisoConflitoRascunho, IndicadorRascunho } from '@/components/RascunhoStatus';
+import { CompletudeRegistrada, MarcacaoFaltas, marcacoesParaEnvio, type EstadoMarcacoes } from '@/components/consulta/CompletudeAssinatura';
+import { itensFaltantes } from '@shared/consulta';
+import type { ClassificacaoArea } from '@shared/paciente';
 import { formatBRL } from '@/utils';
 import {
   PADRAO_IMPLEMENTACAO_LABEL, PadraoImplementacao, STATUS_COBRANCA_CONSULTA_LABEL, StatusCobrancaConsulta, StatusConsulta,
@@ -147,6 +150,8 @@ export function ConsultaEnfermagemPage() {
   const qc = useQueryClient();
   const [etapa, setEtapa] = useState(0);
   const [assinando, setAssinando] = useState(false);
+  // R2d: marcação dos itens-chave vazios no diálogo de assinatura (zera a cada abertura).
+  const [faltas, setFaltas] = useState<EstadoMarcacoes>({});
   const [pacote, setPacote] = useState(false);
   const [valor, setValor] = useState('');
   const [adendoAberto, setAdendoAberto] = useState(false);
@@ -209,11 +214,14 @@ export function ConsultaEnfermagemPage() {
     onError: (e) => tratarConflito(e, 'Erro ao salvar o rascunho'),
   });
   const valorCentavos = reaisParaCentavos(valor);
+  // R2d: o que falta é calculado sobre o formulário (o mesmo conteúdo que a assinatura grava) e a classificação atual.
+  const faltantes = form && pacienteQ.data ? itensFaltantes(paraPayload(form), (pacienteQ.data.classificacoes ?? []) as ClassificacaoArea[]) : [];
+  const envioFaltas = marcacoesParaEnvio(faltantes, faltas);
   const assinarMut = useMutation({
     mutationFn: async () => {
       // R2c: espera o salvamento automático em andamento e grava o que falta — a assinatura usa a versão certa.
       const versao = await rascunho.salvarAgora();
-      return consultasApi.assinar(consultaId, pacote ? { incluidaEmPacote: true } : { incluidaEmPacote: false, valorCentavos }, versao);
+      return consultasApi.assinar(consultaId, pacote ? { incluidaEmPacote: true } : { incluidaEmPacote: false, valorCentavos }, versao, envioFaltas.completude);
     },
     onSuccess: (c) => {
       setAssinando(false);
@@ -441,11 +449,13 @@ export function ConsultaEnfermagemPage() {
               <Button type="button" variant="outline" onClick={() => salvarMut.mutate()} disabled={salvarMut.isPending || rascunho.estado === 'conflito'}>
                 {salvarMut.isPending ? 'Salvando…' : 'Salvar rascunho'}
               </Button>
-              <Button type="button" onClick={() => { setPacote(false); setAssinando(true); }}>Assinar consulta</Button>
+              <Button type="button" onClick={() => { setPacote(false); setFaltas({}); setAssinando(true); }}>Assinar consulta</Button>
             </>
           )}
         </div>
       </section>
+
+      {assinada && <CompletudeRegistrada completude={consulta.completude} />}
 
       {assinada && (
         <section aria-label="Adendos" className="space-y-3 rounded-xl border border-border bg-card p-4">
@@ -494,9 +504,17 @@ export function ConsultaEnfermagemPage() {
               </div>
             )}
           </div>
+          {pacienteQ.data ? (
+            <MarcacaoFaltas faltantes={faltantes} estado={faltas} onChange={setFaltas} />
+          ) : (
+            <p className="text-sm text-muted-foreground">Carregando a classificação do paciente…</p>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setAssinando(false)}>Cancelar</Button>
-            <Button disabled={assinarMut.isPending || (!pacote && !Number.isFinite(valorCentavos))} onClick={() => assinarMut.mutate()}>
+            <Button
+              disabled={assinarMut.isPending || !pacienteQ.data || !envioFaltas.ok || (!pacote && !Number.isFinite(valorCentavos))}
+              onClick={() => assinarMut.mutate()}
+            >
               {assinarMut.isPending ? 'Assinando…' : 'Assinar'}
             </Button>
           </DialogFooter>

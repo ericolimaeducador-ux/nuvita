@@ -25,6 +25,8 @@ import {
   anexosDoModuloFerida,
   anexosReferenciados,
   classificacaoLiberaModulo,
+  itensFaltantes,
+  validarMarcacoesFalta,
 } from '../../../../../../packages/shared/src/consulta';
 import { DocumentStorage } from '../../documentos/application/ports/document-storage';
 import { DOCUMENT_ACCESS_URL_TTL_SECONDS, MAX_DOCUMENT_SIZE_BYTES } from '../../documentos/documentos.constants';
@@ -213,6 +215,11 @@ export class ConsultasService {
     await this.lesoes.assertLesoesAbertasParaAssinar(atual);
     // Ostomia (5d): os estomas avaliados precisam continuar ativos.
     await this.estomas.assertEstomasAtivosParaAssinar(atual);
+    // R2d: cada campo-chave vazio (e o módulo da classificação do paciente) precisa vir marcado como "não se aplica" ou
+    // "não realizado" com motivo. Não exige conteúdo — exige a marcação, que fica gravada e entra no selo.
+    const classificacoes = await this.pacientesService.classificacoesDoPaciente(clinicaId, atual.pacienteId);
+    const completude = validarMarcacoesFalta(itensFaltantes(atual, classificacoes), dto.completude);
+    if (completude.erros.length) throw new UnprocessableEntityException(`Completude: ${completude.erros.join('; ')}`);
 
     const decisao: CobrancaConsulta = dto.cobranca.incluidaEmPacote
       ? { incluidaEmPacote: true, status: StatusCobrancaConsulta.INCLUIDA_EM_PACOTE }
@@ -233,6 +240,7 @@ export class ConsultasService {
       ...(identificacoesLesoes ? { identificacoesLesoes } : {}),
       ...(identificacoesEstomas ? { identificacoesEstomas } : {}),
       ...(anexos ? { manifestoAnexos: anexos } : {}),
+      ...(completude.marcacoes.length ? { completude: completude.marcacoes } : {}),
     };
 
     // O selo é calculado sobre o conteúdo DESTA versão, e a gravação filtra por { RASCUNHO, versao }: se outra tela
@@ -248,6 +256,7 @@ export class ConsultasService {
       identificacoesLesoes,
       identificacoesEstomas,
       anexos,
+      completude.marcacoes.length ? completude.marcacoes : undefined,
     );
     if (!assinada) await this.conflitoDeGravacao(clinicaId, id);
 
@@ -262,7 +271,7 @@ export class ConsultasService {
     let auditoriaPendente = false;
 
     try {
-      await this.audit(AuditEvent.CONSULTA_ENFERMAGEM_SIGNED, context, { clinicaId, consultaId: id, pacienteId });
+      await this.audit(AuditEvent.CONSULTA_ENFERMAGEM_SIGNED, context, { clinicaId, consultaId: id, pacienteId, faltasMarcadas: assinada.completude?.length ?? 0 });
     } catch (erro) {
       auditoriaPendente = true;
       this.logger.error(`Auditoria da assinatura da consulta ${id} nao gravada: ${(erro as Error).message}`);
@@ -838,6 +847,8 @@ export class ConsultasService {
         ...(consulta.identificacoesEstomas ? { identificacoesEstomas: consulta.identificacoesEstomas } : {}),
         // R2a: idem — consultas sem anexo confirmado mantêm exatamente o mesmo selo de antes.
         ...(consulta.manifestoAnexos ? { manifestoAnexos: consulta.manifestoAnexos } : {}),
+        // R2d: idem — marcações de falta feitas na assinatura (consultas sem marcação mantêm o selo de antes).
+        ...(consulta.completude ? { completude: consulta.completude } : {}),
       },
       coren,
       dataAssinatura: dataAssinatura.toISOString(),

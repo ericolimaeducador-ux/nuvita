@@ -783,8 +783,13 @@ export const consultasApi = {
   salvarRascunho: (id: string, conteudo: ConteudoConsultaPayload, versao: number) =>
     api.patch<ConsultaEnfermagem>(`/consultas/${id}`, { ...conteudo, versao }).then((r) => r.data),
   /** Assina (trava) a `versao` informada e decide a cobrança. Falhas posteriores voltam em `pendencias` (nunca erro). */
-  assinar: (id: string, cobranca: { incluidaEmPacote: boolean; valorCentavos?: number }, versao: number) =>
-    api.post<ConsultaEnfermagem>(`/consultas/${id}/assinar`, { cobranca, versao }).then((r) => r.data),
+  /** R2d: `completude` = marcação de cada item-chave vazio ("não se aplica" / "não realizado" + motivo). */
+  assinar: (
+    id: string,
+    cobranca: { incluidaEmPacote: boolean; valorCentavos?: number },
+    versao: number,
+    completude: import('@shared/consulta').MarcacaoFalta[] = [],
+  ) => api.post<ConsultaEnfermagem>(`/consultas/${id}/assinar`, { cobranca, versao, completude }).then((r) => r.data),
   /** Gera a cobrança que ficou pendente após a assinatura (idempotente). */
   gerarCobranca: (id: string) =>
     api.post<{ consultaId: string; cobranca: NonNullable<ConsultaEnfermagem['cobranca']> }>(`/consultas/${id}/cobranca`).then((r) => r.data),

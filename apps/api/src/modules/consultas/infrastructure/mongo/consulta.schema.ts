@@ -59,6 +59,10 @@ export class ConsultaMongo {
   @Prop({ type: [MongooseSchema.Types.Mixed], default: undefined })
   identificacoesEstomas?: Record<string, unknown>[];
 
+  // R2d: marcações de falta feitas na assinatura (entra no selo).
+  @Prop({ type: [MongooseSchema.Types.Mixed], default: undefined })
+  completude?: Record<string, unknown>[];
+
   // R2a: manifesto dos anexos confirmados na assinatura (entra no selo).
   @Prop({ type: [MongooseSchema.Types.Mixed], default: undefined })
   manifestoAnexos?: Record<string, unknown>[];

@@ -10,6 +10,7 @@ import {
   IdentificacaoEstomaRegistrada,
   IdentificacaoLesaoRegistrada,
   ItemManifestoAnexo,
+  MarcacaoFalta,
   StatusCobrancaConsulta,
   StatusConsulta,
   StatusDesfechoEstomas,
@@ -89,6 +90,7 @@ export class ConsultaMongoRepository implements ConsultaRepository {
     identificacoesLesoes?: IdentificacaoLesaoRegistrada[],
     identificacoesEstomas?: IdentificacaoEstomaRegistrada[],
     manifestoAnexos?: ItemManifestoAnexo[],
+    completude?: MarcacaoFalta[],
   ): Promise<ConsultaEnfermagem | null> {
     if (!isValidObjectId(id)) return null;
     const doc = await this.model
@@ -102,6 +104,7 @@ export class ConsultaMongoRepository implements ConsultaRepository {
             ...(identificacoesLesoes ? { identificacoesLesoes } : {}),
             ...(identificacoesEstomas ? { identificacoesEstomas } : {}),
             ...(manifestoAnexos ? { manifestoAnexos } : {}),
+            ...(completude ? { completude } : {}),
             atualizadoEm: new Date(),
           },
         },

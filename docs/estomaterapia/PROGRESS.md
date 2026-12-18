@@ -9,7 +9,7 @@ Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux
 - Stages 1–4, 5a, 5b, 5c, 5d and R1 are DONE and merged into `estomaterapia/integracao` (PRs #18–#25, #27–#36; integracao HEAD 6a46b65 =
   merge of #35). #33 = handoff docs, #34 = mongoose 8.24.7, #36 = mongodb+srv guard + dated audit exception.
 - Stage R2 in progress, one PR per slice. R2a (attachment integrity) merged (#37). R2b (post-signature pending center) merged (#39,
-  integracao bbd2820). R2c (protected draft) on branch `estomaterapia/r2c-rascunho-protegido`, PR open (see "Stage R2").
+  integracao bbd2820). R2c (protected draft) merged (#40, integracao c5801c4). R2d (completeness policy) on branch `estomaterapia/r2d-completude`, PR open.
 - `main` contains the new base through the accidental merge #26, with NO deploy. Production = 7520a9b = branch `producao/2026-10-21`.
   NEVER deploy from `main` before Phase 4.
 - Infrastructure target changed on 2026-11-25: Hostinger VPS + Coolify (see INFRASTRUCTURE DECISION). Execution has no date yet; until then
@@ -52,7 +52,8 @@ All PRs below are MERGED into `estomaterapia/integracao` (except #26, which went
 | #33–#36 | docs / security / 5d | #33 handoff docs; #34 mongoose 8.24.0 -> 8.24.7; #35 = 5d merged; #36 mongodb+srv guard (GHSA-qmhq-mh7j-xr7c, exception valid to 2027-03-31). |
 | #37 | R2a — attachment integrity | Server-side hash on a definitive copy + manifest in the seal. See "Stage R2" below. |
 | #39 | R2b — post-signature pending center | `/pendencias` + idempotent audit re-record routes. See "Stage R2" below. |
-| R2c | R2 — protected draft | PR open. See "Stage R2" below. |
+| #40 | R2c — protected draft | Autosave, indicator, leave guard, 409 keeps text. See "Stage R2" below. |
+| R2d | R2 — completeness policy | PR open. See "Stage R2" below. |
 
 - CLASSIFICATION MEANING (corrected in 5b, confirmed by Erico): IU = incontinência urinária E anal; FA = feridas; OT = ostomias.
   Stage 2 had recorded FA = "incontinência fecal" and OT = "outras áreas" (a deduction). Enum values/data unchanged.
@@ -74,8 +75,8 @@ a) 5d merged (#35). Stage 5e (itemised instruments: OST/DET, SACS, Stoma-QOL, OA
 b) **Stage R2 — reliability** (one PR per slice):
    - ~~real attachment integrity~~ → R2a (#37);
    - ~~post-signature pending center~~ → R2b (#39);
-   - ~~protected draft~~ → R2c;
-   - consultation completeness policy (clinical decision by Erico);
+   - ~~protected draft~~ → R2c (#40);
+   - ~~consultation completeness policy~~ → R2d (decided by Erico 2026-12-18);
    - return plan once written in the new system;
    - consent by purpose and version.
 c) **Stage 5e (scale engine + external score) and 5f (AI)** depend on the structured compendium package from Erico's other project: Markdown per
@@ -285,3 +286,25 @@ Now `apps/web/src/lib/useRascunhoProtegido.ts` (used by `ConsultaEnfermagemPage`
 - The marking page now only edits when the user is the author (the API already refused others; without this the autosave would loop on 403).
 Notes: no API change. Every save still writes one `*_UPDATED` audit event, so autosave means one event per typing pause (well under the
 300 req/min global throttle). If the audit volume becomes a problem, coalescing is an API change for later.
+
+### R2d — completeness policy (decided by Erico on 2026-12-18, all four recommended options)
+Before: a consultation could be signed completely empty (only the COREN was required).
+Decisions:
+1. At signing, every missing KEY item must be MARKED — "não se aplica" or "não realizado" + reason. It never requires content; it
+   requires the marking, which is stored and sealed.
+2. Key items = dados subjetivos, dados objetivos, ≥1 diagnóstico, ≥1 prescrição, evolução. Prioridades, resultados esperados, exames,
+   encaminhamentos and implementação stay optional.
+3. The MODULE of the patient's CURRENT classification is a key item too: IU -> incontinence module (urinary OR anal), FA -> wound,
+   OT -> ostomy. A module added but with no real value inside counts as missing.
+4. "Não se aplica" takes no reason; "não realizado" needs 10–500 characters.
+Implementation:
+- Single rule in `packages/shared/src/consulta/completude.ts` (`itensFaltantes`, `validarMarcacoesFalta`), used by the API (decides) and the
+  web (shows). Strict: exactly one marking per missing item, none for filled items, no extra fields.
+- API `assinar`: `dto.completude` (array) validated against the content of the version being sealed + current classification; error -> 422
+  listing each item. Normalized markings stored in `completude` on the consultation and included in the HMAC payload ONLY when non-empty
+  (complete consultations and every older seal stay byte-identical). Sign audit gains `faltasMarcadas` (count only, no reason text).
+- Web: the signing dialog lists the missing items (computed from the on-screen form) with radios + reason; "Assinar" stays disabled
+  until all are valid. A signed consultation shows "Itens não preenchidos, marcados na assinatura".
+- Pre-operative marking (demarcação) unchanged: it already has its own required fields.
+- TODO(legal): not verified in an official source whether Res. Cofen 736/2024 requires every stage to be recorded in every consultation.
+  This is a SERVICE PROTOCOL rule, not a regulatory citation.

@@ -120,6 +120,8 @@ export class AssinarConsultaDto {
   @ValidateNested() @Type(() => CobrancaAssinaturaDto) cobranca!: CobrancaAssinaturaDto;
   /** Versão cujo conteúdo será selado; divergente -> 409. */
   @IsInt() @Min(1) versao!: number;
+  /** R2d: marcação de cada item-chave vazio. Formato e regras conferidos no serviço (validarMarcacoesFalta). */
+  @IsOptional() @IsArray() @ArrayMaxSize(20) completude?: unknown[];
 }
 
 export class CreateAdendoConsultaDto {

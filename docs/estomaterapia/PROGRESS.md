@@ -71,7 +71,7 @@ API entry point, GitHub Actions deploy workflows. Any later mention of them in t
 
 ## NEXT ACTIONS (in order)
 a) 5d merged (#35). Stage 5e (itemised instruments: OST/DET, SACS, Stoma-QOL, OAI-23) waits for the compendium package (item c).
-b) **Stage R2 — reliability** (one PR per slice; R2a = PR open):
+b) **Stage R2 — reliability** (one PR per slice):
    - ~~real attachment integrity~~ → R2a (#37);
    - ~~post-signature pending center~~ → R2b (#39);
    - ~~protected draft~~ → R2c;

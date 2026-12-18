@@ -52,7 +52,19 @@ import { ConsultaRepository } from './ports/consulta.repository';
 import { LesaoRepository } from './ports/lesao.repository';
 import { LesoesService } from './lesoes.service';
 import { CorrigirLesaoDto, CreateLesaoDto } from './dto/lesao.dto';
-import { ConsentimentosImagemController, LesoesController } from '../presentation/lesoes.controller';
+import { LesoesController } from '../presentation/lesoes.controller';
+import { ConsentimentosPacienteController } from '../presentation/consentimentos-paciente.controller';
+import { ConsentimentosPacienteService } from './consentimentos-paciente.service';
+import { ConsentimentoPacienteRepository } from './ports/consentimento-paciente.repository';
+import { ConsentimentoPacienteMongoRepository } from '../infrastructure/mongo/consentimento-paciente-mongo.repository';
+import { AnexoTermoConsentimento, ConsentimentoPaciente } from '../domain/consentimento-paciente.entity';
+import {
+  FinalidadeConsentimento,
+  VERSOES_TERMO_CONSENTIMENTO,
+  type VersaoTermoConsentimento,
+  situacaoConsentimento,
+  versaoVigenteTermo,
+} from '../../../../../../packages/shared/src/consulta/consentimentos';
 import { LesaoMongoRepository } from '../infrastructure/mongo/lesao-mongo.repository';
 import { ConsentimentoImagem, Lesao } from '../domain/lesao.entity';
 import { Estoma } from '../domain/estoma.entity';
@@ -220,24 +232,6 @@ function lesoesEmMemoria() {
       Object.assign(l, { status: m.status, motivoEncerramento: m.motivoEncerramento, statusConsultaId: m.consultaId, statusAlteradoPor: m.por, statusAlteradoEm: m.em });
       return { ...l };
     },
-    async createConsentimento(data) {
-      if (consentimentos.some((c) => c.pacienteId === data.pacienteId && c.revogadoEm == null)) throw Object.assign(new Error('dup'), { code: 11000 });
-      const c = { ...data, id: `65f0000000000000000c${String(consentimentos.length + 1).padStart(4, '0')}`, revogadoEm: null, revogadoPor: null, criadoEm: new Date() };
-      consentimentos.push(c);
-      return { ...c };
-    },
-    async consentimentoVigente(clinicaId, pacienteId) {
-      return consentimentos.find((c) => c.clinicaId === clinicaId && c.pacienteId === pacienteId && c.revogadoEm == null) ?? null;
-    },
-    async listConsentimentos(clinicaId, pacienteId) {
-      return consentimentos.filter((c) => c.clinicaId === clinicaId && c.pacienteId === pacienteId).reverse();
-    },
-    async revogarConsentimento(clinicaId, id, por, em) {
-      const c = consentimentos.find((x) => x.id === id && x.clinicaId === clinicaId && x.revogadoEm == null);
-      if (!c) return null;
-      Object.assign(c, { revogadoEm: em, revogadoPor: por });
-      return { ...c };
-    },
   };
   return { repo, lesoes, consentimentos };
 }
@@ -310,6 +304,58 @@ function cobrancasEmMemoria() {
   return { repo, cobrancas };
 }
 
+/** R2e: consentimentos por finalidade em memória, com as mesmas condições do Mongo (um aberto por finalidade). */
+function consentimentosPacienteEmMemoria() {
+  const lista: ConsentimentoPaciente[] = [];
+  const anexos: AnexoTermoConsentimento[] = [];
+  const aberto = (c: ConsentimentoPaciente) => c.revogadoEm == null && c.substituidoEm == null;
+  const repo: ConsentimentoPacienteRepository = {
+    async criar(data, substituir) {
+      if (substituir) {
+        const velho = lista.find((c) => c.id === substituir.id && aberto(c));
+        if (!velho) throw Object.assign(new Error('encerrado'), { code: 11000 });
+        Object.assign(velho, { substituidoEm: substituir.em, substituidoPor: substituir.por });
+      }
+      if (lista.some((c) => c.clinicaId === data.clinicaId && c.pacienteId === data.pacienteId && c.finalidade === data.finalidade && aberto(c))) {
+        throw Object.assign(new Error('dup'), { code: 11000 });
+      }
+      const c: ConsentimentoPaciente = { ...data, id: `65f00000000000000c0n${String(lista.length + 1).padStart(4, '0')}`, revogadoEm: null, revogadoPor: null, substituidoEm: null, substituidoPor: null, criadoEm: new Date() };
+      lista.push(c);
+      return { ...c };
+    },
+    async aberto(clinicaId, pacienteId, finalidade) {
+      return [...lista].reverse().find((c) => c.clinicaId === clinicaId && c.pacienteId === pacienteId && c.finalidade === finalidade && aberto(c)) ?? null;
+    },
+    async listar(clinicaId, pacienteId) {
+      return lista.filter((c) => c.clinicaId === clinicaId && c.pacienteId === pacienteId).reverse().map((c) => ({ ...c }));
+    },
+    async findById(clinicaId, id) {
+      return lista.find((c) => c.clinicaId === clinicaId && c.id === id) ?? null;
+    },
+    async revogar(clinicaId, id, por, em) {
+      const c = lista.find((x) => x.id === id && x.clinicaId === clinicaId && aberto(x));
+      if (!c) return null;
+      Object.assign(c, { revogadoEm: em, revogadoPor: por });
+      return { ...c };
+    },
+    async criarAnexo(data) {
+      const a: AnexoTermoConsentimento = { ...data, id: `65f00000000000000a7e${String(anexos.length + 1).padStart(4, '0')}`, confirmadoEm: null, criadoEm: new Date() };
+      anexos.push(a);
+      return { ...a };
+    },
+    async findAnexo(clinicaId, id) {
+      return anexos.find((a) => a.clinicaId === clinicaId && a.id === id) ?? null;
+    },
+    async confirmarAnexo(clinicaId, id, dados) {
+      const a = anexos.find((x) => x.clinicaId === clinicaId && x.id === id && x.confirmadoEm == null);
+      if (!a) return null;
+      Object.assign(a, { confirmadoEm: dados.confirmadoEm, url: dados.url, hashVerificado: true });
+      return { ...a };
+    },
+  };
+  return { repo, lista, anexos };
+}
+
 function montar(opts: { coren?: string | null; valorPadrao?: number; modulos?: ModulosAvaliacaoRegistry; pacienteExiste?: boolean; classificacoes?: string[]; storage?: Record<string, jest.Mock> } = {}) {
   const c = consultasEmMemoria();
   const cob = cobrancasEmMemoria();
@@ -331,6 +377,14 @@ function montar(opts: { coren?: string | null; valorPadrao?: number; modulos?: M
   );
   const users = { findById: jest.fn().mockResolvedValue(opts.coren === null ? { coren: '' } : { coren: opts.coren ?? 'COREN-SP 123' }) };
   const les = lesoesEmMemoria();
+  const storage = opts.storage ?? storageFake();
+  const cons = consentimentosPacienteEmMemoria();
+  const consentimentosService = new ConsentimentosPacienteService(
+    cons.repo,
+    storage as never,
+    { create: auditCreate } as unknown as AuditLogRepository,
+    pacientes as unknown as PacientesService,
+  );
   const produtos = { buscarPorCodigo: jest.fn().mockImplementation((codigo: number) => Promise.resolve(codigo === 101 ? { codigo: 101 } : null)) };
   const lesoesService = new LesoesService(
     les.repo,
@@ -338,6 +392,7 @@ function montar(opts: { coren?: string | null; valorPadrao?: number; modulos?: M
     { create: auditCreate } as unknown as AuditLogRepository,
     pacientes as unknown as PacientesService,
     produtos as unknown as ProdutosService,
+    consentimentosService,
   );
   const est = estomasEmMemoria();
   const dem = demarcacoesParaVinculo();
@@ -357,12 +412,12 @@ function montar(opts: { coren?: string | null; valorPadrao?: number; modulos?: M
     pacientes as unknown as PacientesService,
     cobrancasService,
     opts.modulos ?? new ModulosAvaliacaoRegistry([]),
-    (opts.storage ?? storageFake()) as never,
+    storage as never,
     lesoesService,
     estomasService,
   );
   const eventos = () => auditCreate.mock.calls.map((x) => x[0].event);
-  return { service, lesoesService, estomasService, les, est, dem, c, cob, auditCreate, eventos, pacientes };
+  return { service, lesoesService, estomasService, consentimentosService, cons, les, est, dem, c, cob, auditCreate, eventos, pacientes };
 }
 
 /** Salva/assina com a versão GRAVADA (o que a tela faria depois de ler a consulta). */
@@ -1049,7 +1104,14 @@ describe('5c — cadastro de lesões', () => {
   });
 
   it('não há método de status nem de exclusão de lesão no serviço nem nos controllers', () => {
-    const nomes = [LesoesService.prototype, LesoesController.prototype, ConsentimentosImagemController.prototype, LesaoMongoRepository.prototype]
+    const nomes = [
+      LesoesService.prototype,
+      LesoesController.prototype,
+      ConsentimentosPacienteService.prototype,
+      ConsentimentosPacienteController.prototype,
+      LesaoMongoRepository.prototype,
+      ConsentimentoPacienteMongoRepository.prototype,
+    ]
       .flatMap((p) => Object.getOwnPropertyNames(p))
       .join(',');
     expect(nomes).not.toMatch(/excluir|delete|remover|remove/i);
@@ -1157,9 +1219,18 @@ describe('5c — desfecho aplicado na ASSINATURA', () => {
   });
 });
 
+/** R2e: consentimento de imagem pelo fluxo real — envia o termo assinado, confirma (hash) e registra na versão vigente. */
+async function consentirImagem(m: { consentimentosService: ConsentimentosPacienteService }, quem = AUTOR, pacienteId = PACIENTE, finalidade = FinalidadeConsentimento.IMAGEM_PRONTUARIO) {
+  const up = await m.consentimentosService.criarUploadTermo({ pacienteId, mimeType: 'application/pdf', tamanho: 1234, hash: 'd'.repeat(64) }, quem);
+  await m.consentimentosService.confirmarUploadTermo(up.anexo.id, undefined, quem);
+  return m.consentimentosService.registrar(
+    { pacienteId, finalidade, versaoTermo: versaoVigenteTermo(finalidade).versao, obtidoEm: '2026-11-06T09:00:00.000Z', anexoTermoId: up.anexo.id },
+    quem,
+  );
+}
+
 describe('5c — consentimento de imagem e fotos da ferida', () => {
   const foto = { mimeType: 'image/png' as const, tamanho: 1234, hash: 'b'.repeat(64) };
-  const consentir = { pacienteId: PACIENTE, obtidoEm: '2026-11-06T09:00:00.000Z' };
 
   async function cenario() {
     const m = montarFerida();
@@ -1177,8 +1248,8 @@ describe('5c — consentimento de imagem e fotos da ferida', () => {
 
   it('com consentimento: foto aceita (só JPG/PNG, lesão do paciente); revogado: recusado; fotos antigas continuam legíveis', async () => {
     const { m, l, c } = await cenario();
-    const cons = await m.lesoesService.registrarConsentimento(consentir, AUTOR);
-    await expect(m.lesoesService.registrarConsentimento(consentir, AUTOR)).rejects.toBeInstanceOf(ConflictException);
+    const cons = await consentirImagem(m);
+    await expect(consentirImagem(m)).rejects.toBeInstanceOf(ConflictException);
     await expect(m.service.criarUploadAnexo(c.id, { ...foto, mimeType: 'application/pdf', lesaoId: l.id }, undefined, AUTOR)).rejects.toThrow(/JPG ou PNG/);
     const deOutro = await m.lesoesService.criar(lesaoDto({ pacienteId: OUTRO_PACIENTE }), AUTOR);
     await expect(m.service.criarUploadAnexo(c.id, { ...foto, lesaoId: deOutro.id }, undefined, AUTOR)).rejects.toThrow(/nao encontrada para este paciente/);
@@ -1187,36 +1258,32 @@ describe('5c — consentimento de imagem e fotos da ferida', () => {
     expect(up.anexo).toMatchObject({ lesaoId: l.id });
     await m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR);
 
-    await m.lesoesService.revogarConsentimento(cons.id, undefined, AUTOR);
+    await m.consentimentosService.revogar(cons.id, undefined, AUTOR);
     await expect(m.service.criarUploadAnexo(c.id, { ...foto, lesaoId: l.id }, undefined, AUTOR)).rejects.toBeInstanceOf(UnprocessableEntityException);
     await expect(m.service.urlAcessoAnexo(c.id, up.anexo.id, undefined, COLEGA)).resolves.toMatchObject({ accessUrl: 'https://r2/get/assinada' });
-    const r = await m.lesoesService.consentimentos({ pacienteId: PACIENTE }, COLEGA);
-    expect(r.vigente).toBeNull();
-    expect(r.historico[0]).toMatchObject({ revogadoPor: 'enf-autor' });
-    expect(m.eventos()).toEqual(expect.arrayContaining([AuditEvent.CONSENTIMENTO_IMAGEM_REGISTRADO, AuditEvent.CONSENTIMENTO_IMAGEM_REVOGADO]));
+    const r = await m.consentimentosService.listar({ pacienteId: PACIENTE }, COLEGA);
+    expect(r.finalidades.find((f) => f.finalidade === FinalidadeConsentimento.IMAGEM_PRONTUARIO)!.atual).toBeNull();
+    expect(r.historico[0]).toMatchObject({ revogadoPor: 'enf-autor', situacao: 'REVOGADO' });
+    expect(m.eventos()).toEqual(expect.arrayContaining([AuditEvent.CONSENTIMENTO_PACIENTE_REGISTRADO, AuditEvent.CONSENTIMENTO_PACIENTE_REVOGADO]));
   });
 
   it('consentimento revogado entre o presign e a confirmação: a foto NÃO é confirmada', async () => {
     const { m, l, c } = await cenario();
-    const cons = await m.lesoesService.registrarConsentimento(consentir, AUTOR);
+    const cons = await consentirImagem(m);
     const up = await m.service.criarUploadAnexo(c.id, { ...foto, lesaoId: l.id }, undefined, AUTOR);
-    await m.lesoesService.revogarConsentimento(cons.id, undefined, AUTOR);
+    await m.consentimentosService.revogar(cons.id, undefined, AUTOR);
     await expect(m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR)).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
-  it('consentimento: SECRETARIA/ADMIN não; outra clínica 404; obtidoEm no futuro -> 400', async () => {
-    const m = montarFerida();
-    for (const quem of [SECRETARIA, ADMIN]) {
-      await expect(m.lesoesService.registrarConsentimento(consentir, quem)).rejects.toBeInstanceOf(ForbiddenException);
-      await expect(m.lesoesService.consentimentos({ pacienteId: PACIENTE }, quem)).rejects.toBeInstanceOf(ForbiddenException);
-    }
-    await expect(m.lesoesService.consentimentos({ pacienteId: PACIENTE }, DE_OUTRA_CLINICA)).rejects.toBeInstanceOf(NotFoundException);
-    await expect(m.lesoesService.registrarConsentimento({ pacienteId: PACIENTE, obtidoEm: '2999-01-01T00:00:00.000Z' }, AUTOR)).rejects.toThrow(/futuro/);
+  it('consentimento de OUTRA finalidade (ensino) não libera foto no prontuário', async () => {
+    const { m, l, c } = await cenario();
+    await consentirImagem(m, AUTOR, PACIENTE, FinalidadeConsentimento.ENSINO);
+    await expect(m.service.criarUploadAnexo(c.id, { ...foto, lesaoId: l.id }, undefined, AUTOR)).rejects.toBeInstanceOf(UnprocessableEntityException);
   });
 
   it('fotos da lesão: SECRETARIA/ADMIN não leem; outra clínica 404', async () => {
     const { m, l, c } = await cenario();
-    await m.lesoesService.registrarConsentimento(consentir, AUTOR);
+    await consentirImagem(m);
     const up = await m.service.criarUploadAnexo(c.id, { ...foto, lesaoId: l.id }, undefined, AUTOR);
     await m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR);
     for (const quem of [SECRETARIA, ADMIN]) await expect(m.service.urlAcessoAnexo(c.id, up.anexo.id, undefined, quem)).rejects.toBeInstanceOf(ForbiddenException);
@@ -1226,7 +1293,7 @@ describe('5c — consentimento de imagem e fotos da ferida', () => {
   it('MEDIÇÃO: a API RECALCULA a partir dos pontos e ignora o número do cliente; foto de outra lesão / contorno cruzado -> 400', async () => {
     const { m, l, c } = await cenario();
     const outraLesao = await m.lesoesService.criar(lesaoDto(), AUTOR);
-    await m.lesoesService.registrarConsentimento(consentir, AUTOR);
+    await consentirImagem(m);
     const up = await m.service.criarUploadAnexo(c.id, { ...foto, lesaoId: l.id }, undefined, AUTOR);
     await m.service.confirmarUploadAnexo(c.id, up.anexo.id, undefined, AUTOR);
 
@@ -2220,5 +2287,134 @@ describe('R2d — itensFaltantes / validarMarcacoesFalta (regra compartilhada AP
     const r = validarMarcacoesFalta([ItemCompletude.EVOLUCAO], [{ item: 'EVOLUCAO', situacao: 'NAO_REALIZADO', motivo: 'x'.repeat(501) }]);
     expect(r.erros[0]).toMatch(/maximo de 500/);
     expect(r.marcacoes).toEqual([]);
+  });
+});
+
+// ======================================================================================================================
+// R2e — consentimento por finalidade e versão do termo, com termo assinado anexado (decisões do Erico, 18/12/2026).
+// ======================================================================================================================
+describe('R2e — consentimentos do paciente por finalidade', () => {
+  const IMG = FinalidadeConsentimento.IMAGEM_PRONTUARIO;
+  const ENS = FinalidadeConsentimento.ENSINO;
+  const termo = { pacienteId: PACIENTE, mimeType: 'application/pdf' as const, tamanho: 1234, hash: 'd'.repeat(64) };
+  async function termoConfirmado(m: ReturnType<typeof montar>, pacienteId = PACIENTE) {
+    const up = await m.consentimentosService.criarUploadTermo({ ...termo, pacienteId }, AUTOR);
+    await m.consentimentosService.confirmarUploadTermo(up.anexo.id, undefined, AUTOR);
+    return up.anexo.id;
+  }
+  const dto = (anexoTermoId: string, over: Record<string, unknown> = {}) => ({
+    pacienteId: PACIENTE,
+    finalidade: IMG,
+    versaoTermo: versaoVigenteTermo(IMG).versao,
+    obtidoEm: '2026-12-10T10:00:00.000Z',
+    anexoTermoId,
+    ...over,
+  });
+
+  it('quadro: as 3 finalidades com a versão vigente do termo; nada registrado = sem consentimento', async () => {
+    const m = montar();
+    const r = await m.consentimentosService.listar({ pacienteId: PACIENTE }, AUTOR);
+    expect(r.finalidades.map((f) => [f.finalidade, f.versaoVigente.versao, f.atual])).toEqual([
+      ['IMAGEM_PRONTUARIO', 'imagem-2026-12-v1', null],
+      ['ENSINO', 'ensino-2026-12-v1', null],
+      ['PUBLICACAO_CIENTIFICA', 'publicacao-2026-12-v1', null],
+    ]);
+    expect(await m.consentimentosService.vigente(CLINICA, PACIENTE, IMG)).toBe(false);
+  });
+
+  it('sem termo assinado CONFIRMADO não registra; termo de outro paciente não serve; versão antiga e data futura recusadas', async () => {
+    const m = montar();
+    const pendente = await m.consentimentosService.criarUploadTermo(termo, AUTOR);
+    await expect(m.consentimentosService.registrar(dto(pendente.anexo.id), AUTOR)).rejects.toThrow(/ainda nao confirmado/);
+    await expect(m.consentimentosService.registrar(dto('65f0000000000000000000ff'), AUTOR)).rejects.toThrow(/Termo assinado nao encontrado/);
+    const doOutro = await termoConfirmado(m, OUTRO_PACIENTE);
+    await expect(m.consentimentosService.registrar(dto(doOutro), AUTOR)).rejects.toThrow(/Termo assinado nao encontrado/);
+    const ok = await termoConfirmado(m);
+    await expect(m.consentimentosService.registrar(dto(ok, { versaoTermo: 'imagem-2020-v0' }), AUTOR)).rejects.toThrow(/vigente e imagem-2026-12-v1/);
+    await expect(m.consentimentosService.registrar(dto(ok, { obtidoEm: '2999-01-01T00:00:00.000Z' }), AUTOR)).rejects.toThrow(/futuro/);
+    expect(m.cons.lista).toHaveLength(0);
+  });
+
+  it('registra por finalidade (independentes); segundo vigente da MESMA finalidade -> 409; revogar encerra e permite novo', async () => {
+    const m = montar();
+    const anexo = await termoConfirmado(m);
+    const img = await m.consentimentosService.registrar(dto(anexo), AUTOR);
+    expect(img).toMatchObject({ finalidade: IMG, versaoTermo: 'imagem-2026-12-v1', anexoTermoId: anexo, situacao: 'VIGENTE', registradoPor: 'enf-autor' });
+    // Um mesmo termo assinado pode cobrir mais de uma finalidade (termo com várias opções marcadas).
+    await m.consentimentosService.registrar(dto(anexo, { finalidade: ENS, versaoTermo: versaoVigenteTermo(ENS).versao }), AUTOR);
+    await expect(m.consentimentosService.registrar(dto(anexo), AUTOR)).rejects.toBeInstanceOf(ConflictException);
+    expect(await m.consentimentosService.vigente(CLINICA, PACIENTE, IMG)).toBe(true);
+
+    const rev = await m.consentimentosService.revogar(img.id, undefined, COLEGA);
+    expect(rev).toMatchObject({ situacao: 'REVOGADO', revogadoPor: 'enf-colega' });
+    await expect(m.consentimentosService.revogar(img.id, undefined, AUTOR)).rejects.toBeInstanceOf(NotFoundException);
+    expect(await m.consentimentosService.vigente(CLINICA, PACIENTE, IMG)).toBe(false);
+    expect(await m.consentimentosService.vigente(CLINICA, PACIENTE, ENS)).toBe(true);
+    await expect(m.consentimentosService.registrar(dto(anexo), AUTOR)).resolves.toMatchObject({ situacao: 'VIGENTE' });
+
+    const ev = m.auditCreate.mock.calls.find((x) => x[0].event === AuditEvent.CONSENTIMENTO_PACIENTE_REGISTRADO)![0];
+    expect(ev.metadata).toEqual({ clinicaId: CLINICA, pacienteId: PACIENTE, consentimentoId: img.id, finalidade: IMG, versaoTermo: 'imagem-2026-12-v1', anexoTermoId: anexo });
+  });
+
+  describe('versão nova do termo', () => {
+    const versoes = VERSOES_TERMO_CONSENTIMENTO[IMG] as VersaoTermoConsentimento[];
+    afterEach(() => versoes.splice(1));
+
+    it('que EXIGE renovação: o antigo vira "renovação necessária" (foto bloqueada); o novo registro o SUBSTITUI, sem apagar', async () => {
+      const m = montar();
+      const anexo = await termoConfirmado(m);
+      const antigo = await m.consentimentosService.registrar(dto(anexo), AUTOR);
+      versoes.push({ versao: 'imagem-2027-01-v2', publicadaEm: '2027-01-10', exigeRenovacao: true, nota: 'nova finalidade' });
+
+      expect(await m.consentimentosService.vigente(CLINICA, PACIENTE, IMG)).toBe(false);
+      const quadro = await m.consentimentosService.listar({ pacienteId: PACIENTE }, AUTOR);
+      expect(quadro.finalidades[0]).toMatchObject({ versaoVigente: { versao: 'imagem-2027-01-v2' }, atual: { id: antigo.id, situacao: 'RENOVACAO_NECESSARIA' } });
+      await expect(m.consentimentosService.registrar(dto(anexo, { versaoTermo: 'imagem-2026-12-v1' }), AUTOR)).rejects.toThrow(/desatualizada/);
+
+      const novoTermo = await termoConfirmado(m);
+      const novo = await m.consentimentosService.registrar(dto(novoTermo, { versaoTermo: 'imagem-2027-01-v2' }), AUTOR);
+      expect(novo.situacao).toBe('VIGENTE');
+      expect(m.cons.lista.find((c) => c.id === antigo.id)).toMatchObject({ substituidoPor: 'enf-autor' });
+      expect(m.cons.lista).toHaveLength(2);
+      const ev = m.auditCreate.mock.calls.filter((x) => x[0].event === AuditEvent.CONSENTIMENTO_PACIENTE_REGISTRADO).pop()![0];
+      expect(ev.metadata).toMatchObject({ substituiu: antigo.id });
+    });
+
+    it('que NÃO exige renovação (só redação): o antigo continua vigente', async () => {
+      const m = montar();
+      await m.consentimentosService.registrar(dto(await termoConfirmado(m)), AUTOR);
+      versoes.push({ versao: 'imagem-2027-01-v2', publicadaEm: '2027-01-10', exigeRenovacao: false, nota: 'redação' });
+      expect(await m.consentimentosService.vigente(CLINICA, PACIENTE, IMG)).toBe(true);
+    });
+  });
+
+  it('termo: hash dos bytes diferente -> 422 auditado; ler termo não confirmado -> 404; confirmado -> URL auditada', async () => {
+    const storage = storageFake();
+    const m = montar({ storage });
+    const up = await m.consentimentosService.criarUploadTermo(termo, AUTOR);
+    await expect(m.consentimentosService.urlTermo(up.anexo.id, undefined, AUTOR)).rejects.toBeInstanceOf(NotFoundException);
+    storage.inspecionarObjeto.mockResolvedValueOnce({ tamanho: 1234, sha256: 'f'.repeat(64), inicio: MAGIC['application/pdf'] });
+    await expect(m.consentimentosService.confirmarUploadTermo(up.anexo.id, undefined, AUTOR)).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(m.eventos()).toContain(AuditEvent.CONSENTIMENTO_TERMO_RECUSADO);
+    await m.consentimentosService.confirmarUploadTermo(up.anexo.id, undefined, AUTOR);
+    expect(storage.copiarObjeto.mock.calls.pop()![1]).toMatch(new RegExp(`^${CLINICA}/consentimentos/${PACIENTE}/final/`));
+    await expect(m.consentimentosService.urlTermo(up.anexo.id, undefined, COLEGA)).resolves.toMatchObject({ url: 'https://r2/get/assinada' });
+    expect(m.eventos()).toContain(AuditEvent.CONSENTIMENTO_TERMO_VIEW_URL_CREATED);
+  });
+
+  it('só ENFERMEIRO da clínica: ADMIN/SECRETARIA -> 403; outra clínica -> 404', async () => {
+    const m = montar();
+    for (const quem of [SECRETARIA, ADMIN]) {
+      await expect(m.consentimentosService.listar({ pacienteId: PACIENTE }, quem)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(m.consentimentosService.criarUploadTermo(termo, quem)).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    await expect(m.consentimentosService.listar({ pacienteId: PACIENTE }, DE_OUTRA_CLINICA)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('situação: versão desconhecida = renovação necessária; revogado e substituído têm prioridade', () => {
+    expect(situacaoConsentimento({ finalidade: IMG, versaoTermo: 'nao-existe' })).toBe('RENOVACAO_NECESSARIA');
+    expect(situacaoConsentimento({ finalidade: IMG, versaoTermo: 'nao-existe', revogadoEm: new Date() })).toBe('REVOGADO');
+    expect(situacaoConsentimento({ finalidade: IMG, versaoTermo: 'imagem-2026-12-v1', substituidoEm: new Date() })).toBe('SUBSTITUIDO');
+    expect(situacaoConsentimento({ finalidade: IMG, versaoTermo: 'imagem-2026-12-v1' })).toBe('VIGENTE');
   });
 });

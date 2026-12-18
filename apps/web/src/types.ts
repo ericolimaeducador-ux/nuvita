@@ -1391,14 +1391,30 @@ export interface Lesao extends IdentificacaoLesao {
   criadaEm: string;
 }
 
-export interface ConsentimentoImagem {
+// R2e — consentimento do paciente por finalidade e versão do termo (substitui o antigo ConsentimentoImagem).
+export interface ConsentimentoPaciente {
   id: string;
   pacienteId: string;
+  finalidade: import('@shared/consulta').FinalidadeConsentimento;
+  versaoTermo: string;
   obtidoEm: string;
   registradoPor: string;
+  anexoTermoId: string;
   revogadoEm: string | null;
   revogadoPor: string | null;
+  substituidoEm: string | null;
+  substituidoPor: string | null;
   criadoEm: string;
+  situacao: import('@shared/consulta').SituacaoConsentimento;
+}
+
+export interface QuadroConsentimentos {
+  finalidades: Array<{
+    finalidade: import('@shared/consulta').FinalidadeConsentimento;
+    versaoVigente: import('@shared/consulta').VersaoTermoConsentimento;
+    atual: ConsentimentoPaciente | null;
+  }>;
+  historico: ConsentimentoPaciente[];
 }
 
 export interface HistoricoLesao {

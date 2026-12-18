@@ -20,6 +20,8 @@ import {
   validarIdentificacaoLesao,
 } from '../../../../../../packages/shared/src/consulta';
 import { ClassificacaoArea } from '../../../../../../packages/shared/src/paciente';
+import { FinalidadeConsentimento } from '../../../../../../packages/shared/src/consulta';
+import { ConsentimentosPacienteService } from './consentimentos-paciente.service';
 import { resolveTenantClinicaId } from '../../../common/tenancy/resolve-clinica-id';
 import { AUDIT_LOG_REPOSITORY } from '../../auth/auth.constants';
 import { AuditLogRepository } from '../../auth/application/ports/audit-log.repository';
@@ -28,10 +30,10 @@ import { PacientesService } from '../../pacientes/application/pacientes.service'
 import { ProdutosService } from '../../produtos/application/produtos.service';
 import { CONSULTA_REPOSITORY, LESAO_REPOSITORY } from '../consultas.constants';
 import { ConsultaEnfermagem, IdentificacaoLesaoRegistrada, StatusConsulta } from '../domain/consulta-enfermagem.entity';
-import { ConsentimentoImagem, IdentificacaoLesao, Lesao } from '../domain/lesao.entity';
+import { IdentificacaoLesao, Lesao } from '../domain/lesao.entity';
 import { ConsultaRepository } from './ports/consulta.repository';
 import { LesaoRepository } from './ports/lesao.repository';
-import { CorrigirLesaoDto, CreateLesaoDto, IdentificacaoLesaoDto, PacienteQueryDto, RegistrarConsentimentoImagemDto } from './dto/lesao.dto';
+import { CorrigirLesaoDto, CreateLesaoDto, IdentificacaoLesaoDto, PacienteQueryDto } from './dto/lesao.dto';
 
 export interface LesaoRequestContext {
   ip: string;
@@ -83,6 +85,7 @@ export class LesoesService {
     @Inject(AUDIT_LOG_REPOSITORY) private readonly auditLogs: AuditLogRepository,
     private readonly pacientesService: PacientesService,
     private readonly produtosService: ProdutosService,
+    private readonly consentimentos: ConsentimentosPacienteService,
   ) {}
 
   // ---------------- cadastro ----------------
@@ -331,57 +334,20 @@ export class LesoesService {
     return lesao;
   }
 
-  // ---------------- consentimento de imagem ----------------
-
-  async consentimentos(query: PacienteQueryDto, context: LesaoRequestContext): Promise<{ vigente: ConsentimentoImagem | null; historico: ConsentimentoImagem[] }> {
-    this.assertEnfermeiro(context.user);
-    const clinicaId = resolveTenantClinicaId(context.user, query.clinicaId);
-    await this.assertPacienteDaClinica(clinicaId, query.pacienteId);
-    const historico = await this.repo.listConsentimentos(clinicaId, query.pacienteId);
-    return { vigente: historico.find((c) => c.revogadoEm == null) ?? null, historico };
-  }
-
-  async registrarConsentimento(dto: RegistrarConsentimentoImagemDto, context: LesaoRequestContext): Promise<ConsentimentoImagem> {
-    this.assertEnfermeiro(context.user);
-    const clinicaId = resolveTenantClinicaId(context.user, dto.clinicaId);
-    await this.assertPacienteDaClinica(clinicaId, dto.pacienteId);
-    const obtidoEm = new Date(dto.obtidoEm);
-    if (Number.isNaN(obtidoEm.getTime()) || obtidoEm.getTime() > Date.now() + 60_000) {
-      throw new BadRequestException('obtidoEm invalido (no futuro).');
-    }
-    if (await this.repo.consentimentoVigente(clinicaId, dto.pacienteId)) {
-      throw new ConflictException('Ja existe consentimento de imagem vigente para este paciente.');
-    }
-    try {
-      const c = await this.repo.createConsentimento({ clinicaId, pacienteId: dto.pacienteId, obtidoEm, registradoPor: context.user.sub });
-      await this.audit(AuditEvent.CONSENTIMENTO_IMAGEM_REGISTRADO, context, { clinicaId, pacienteId: dto.pacienteId, consentimentoId: c.id });
-      return c;
-    } catch (erro) {
-      if ((erro as { code?: number }).code === 11000) throw new ConflictException('Ja existe consentimento de imagem vigente para este paciente.');
-      throw erro;
-    }
-  }
-
-  /** Revogar bloqueia fotos NOVAS; as existentes continuam legíveis (nada é apagado). */
-  async revogarConsentimento(id: string, clinicaIdQuery: string | undefined, context: LesaoRequestContext): Promise<ConsentimentoImagem> {
-    this.assertEnfermeiro(context.user);
-    const clinicaId = resolveTenantClinicaId(context.user, clinicaIdQuery);
-    const revogado = await this.repo.revogarConsentimento(clinicaId, id, context.user.sub, new Date());
-    if (!revogado) throw new NotFoundException('Consentimento vigente nao encontrado.');
-    await this.audit(AuditEvent.CONSENTIMENTO_IMAGEM_REVOGADO, context, { clinicaId, pacienteId: revogado.pacienteId, consentimentoId: id });
-    return revogado;
-  }
+  // ---------------- consentimento de imagem (R2e: finalidade IMAGEM_PRONTUARIO do consentimento por finalidade) ----------------
 
   /** Consentimento de imagem vigente? (consulta silenciosa; quem recusa audita com o evento do seu próprio fluxo). */
   async temConsentimentoImagemVigente(clinicaId: string, pacienteId: string): Promise<boolean> {
-    return !!(await this.repo.consentimentoVigente(clinicaId, pacienteId));
+    return this.consentimentos.vigente(clinicaId, pacienteId, FinalidadeConsentimento.IMAGEM_PRONTUARIO);
   }
 
-  /** Foto nova de ferida exige consentimento vigente. Recusa auditada (sem dado clínico). */
+  /** Foto nova (ferida, demarcação) exige consentimento de imagem VIGENTE com termo anexado. Recusa auditada (sem dado clínico). */
   async assertConsentimentoVigente(clinicaId: string, pacienteId: string, context: LesaoRequestContext, meta: Record<string, unknown>): Promise<void> {
-    if (await this.repo.consentimentoVigente(clinicaId, pacienteId)) return;
+    if (await this.temConsentimentoImagemVigente(clinicaId, pacienteId)) return;
     await this.audit(AuditEvent.CONSULTA_FOTO_RECUSADA_SEM_CONSENTIMENTO, context, { clinicaId, pacienteId, ...meta });
-    throw new UnprocessableEntityException('Sem consentimento de imagem vigente para este paciente: registre o consentimento antes de enviar fotos.');
+    throw new UnprocessableEntityException(
+      'Sem consentimento de imagem vigente para este paciente: registre o consentimento (com o termo assinado) antes de enviar fotos.',
+    );
   }
 
   // ---------------- internos ----------------

@@ -1,4 +1,4 @@
-import { ConsentimentoImagem, CorrecaoLesao, IdentificacaoLesao, Lesao, StatusLesao } from '../../domain/lesao.entity';
+import { CorrecaoLesao, IdentificacaoLesao, Lesao, StatusLesao } from '../../domain/lesao.entity';
 
 export type NovaLesao = Omit<Lesao, 'id' | 'criadaEm' | 'atualizadaEm' | 'correcoes' | 'versao' | 'status'>;
 
@@ -21,10 +21,4 @@ export interface LesaoRepository {
   /** Condicional: só muda lesão ABERTA (senão null). */
   alterarStatus(clinicaId: string, id: string, mudanca: MudancaStatusLesao): Promise<Lesao | null>;
 
-  createConsentimento(data: Omit<ConsentimentoImagem, 'id' | 'criadoEm' | 'revogadoEm' | 'revogadoPor'>): Promise<ConsentimentoImagem>;
-  /** O vigente é o não revogado (no máximo um por paciente — regra do serviço). */
-  consentimentoVigente(clinicaId: string, pacienteId: string): Promise<ConsentimentoImagem | null>;
-  listConsentimentos(clinicaId: string, pacienteId: string): Promise<ConsentimentoImagem[]>;
-  /** Condicional: só revoga o que ainda não foi revogado (senão null). */
-  revogarConsentimento(clinicaId: string, id: string, por: string, em: Date): Promise<ConsentimentoImagem | null>;
 }

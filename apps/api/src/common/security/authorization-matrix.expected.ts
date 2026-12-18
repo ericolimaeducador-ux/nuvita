@@ -127,9 +127,13 @@ export const MATRIZ_API: Record<string, string> = {
   'GET /lesoes/historico': 'E',
   'GET /lesoes/:id': 'E',
   'PATCH /lesoes/:id': 'E',
-  'GET /consentimentos-imagem': 'E',
-  'POST /consentimentos-imagem': 'E',
-  'POST /consentimentos-imagem/:id/revogar': 'E',
+  // R2e: consentimento por finalidade (imagem no prontuário, ensino, publicação) + termo assinado (substitui /consentimentos-imagem).
+  'GET /consentimentos-paciente': 'E',
+  'POST /consentimentos-paciente': 'E',
+  'POST /consentimentos-paciente/:id/revogar': 'E',
+  'POST /consentimentos-paciente/termos': 'E',
+  'POST /consentimentos-paciente/termos/:anexoId/confirmar': 'E',
+  'GET /consentimentos-paciente/termos/:anexoId/url': 'E',
 
   // estomas, demarcação pré-operatória e Direito 9 (5d): conteúdo clínico só do enfermeiro
   'POST /estomas': 'E',

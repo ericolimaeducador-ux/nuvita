@@ -21,7 +21,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/use-toast';
 import { apiErrorMessage } from '@/api/client';
-import { consentimentoImagemApi, lesoesApi } from '@/api/resources';
+import { consentimentosPacienteApi, lesoesApi } from '@/api/resources';
+import { FinalidadeConsentimento, SituacaoConsentimento } from '@shared/consulta';
 import { ROTULO_FERIDA, descreverLesao } from '@/components/consulta/ModuloFerida';
 import { fmt } from '@/components/consulta/MedicaoFoto';
 import type { HistoricoLesao, Lesao } from '@/types';
@@ -29,52 +30,27 @@ import type { HistoricoLesao, Lesao } from '@/types';
 /**
  * Lesões do paciente (etapa 5c), SOMENTE LEITURA do histórico: lesões abertas primeiro, cada uma com a linha do tempo das
  * avaliações feitas em consultas ASSINADAS e um gráfico simples das medidas com o método de cada ponto (manual x foto).
- * Inclui o consentimento de imagem (necessário para fotos novas) e a correção versionada da identificação da lesão.
+ * Mostra se o consentimento de imagem está vigente (registrado em "Consentimentos") e a correção versionada da identificação da lesão.
  * Visível só para ENFERMEIRO.
  */
 
 const r = (v: string) => ROTULO_FERIDA[v] ?? v;
-// TODO(legal): texto do termo de consentimento de uso de imagem — a definir pelo jurídico.
-const TEXTO_TERMO_IMAGEM = 'Texto do termo de consentimento de uso de imagem: a definir (TODO legal).';
-
-function ConsentimentoImagemBloco({ pacienteId }: { pacienteId: string }) {
-  const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['consentimento-imagem', pacienteId], queryFn: () => consentimentoImagemApi.get(pacienteId) });
-  const [obtidoEm, setObtidoEm] = useState('');
-  const invalidar = () => void qc.invalidateQueries({ queryKey: ['consentimento-imagem', pacienteId] });
-  const registrar = useMutation({
-    mutationFn: () => consentimentoImagemApi.registrar(pacienteId, new Date(obtidoEm).toISOString()),
-    onSuccess: () => { invalidar(); setObtidoEm(''); toast.success('Consentimento de imagem registrado.'); },
-    onError: (e) => toast.error('Erro ao registrar o consentimento', apiErrorMessage(e)),
-  });
-  const revogar = useMutation({
-    mutationFn: (id: string) => consentimentoImagemApi.revogar(id),
-    onSuccess: () => { invalidar(); toast.success('Consentimento revogado. Fotos já registradas continuam no prontuário.'); },
-    onError: (e) => toast.error('Erro ao revogar o consentimento', apiErrorMessage(e)),
-  });
-  if (q.isLoading) return <Skeleton className="h-12 w-full" />;
+// R2e: o consentimento de imagem agora é registrado na seção "Consentimentos" (por finalidade, com o termo assinado).
+// Aqui só mostra se as fotos novas estão liberadas.
+function ConsentimentoImagemStatus({ pacienteId }: { pacienteId: string }) {
+  const q = useQuery({ queryKey: ['consentimentos-paciente', pacienteId], queryFn: () => consentimentosPacienteApi.listar(pacienteId) });
+  if (q.isLoading) return <Skeleton className="h-6 w-full" />;
   if (q.isError) return <ErroConsulta erro={q.error} refetch={q.refetch} recurso="o consentimento de imagem" />;
-  const vigente = q.data?.vigente;
+  const imagem = q.data?.finalidades.find((f) => f.finalidade === FinalidadeConsentimento.IMAGEM_PRONTUARIO)?.atual;
+  const vigente = imagem?.situacao === SituacaoConsentimento.VIGENTE;
   return (
-    <div className="space-y-2 rounded-lg border border-border p-3" aria-label="Consentimento de imagem">
-      <div className="text-sm font-medium">Consentimento de uso de imagem</div>
-      <p className="text-xs text-muted-foreground">{TEXTO_TERMO_IMAGEM}</p>
+    <div className="flex flex-wrap items-center gap-2 text-sm" aria-label="Consentimento de imagem">
       {vigente ? (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Badge variant="secondary">Vigente</Badge>
-          <span>obtido em {dayjs(vigente.obtidoEm).format('DD/MM/YYYY HH:mm')}</span>
-          <Button size="sm" variant="outline" disabled={revogar.isPending} onClick={() => revogar.mutate(vigente.id)}>Revogar</Button>
-        </div>
+        <Badge variant="secondary">Consentimento de imagem vigente — fotos liberadas</Badge>
       ) : (
-        <div className="flex flex-wrap items-end gap-2">
-          <Badge variant="outline">Sem consentimento vigente — fotos novas bloqueadas</Badge>
-          <div className="space-y-1">
-            <Label htmlFor="cons-obtido">Obtido em</Label>
-            <Input id="cons-obtido" type="datetime-local" value={obtidoEm} onChange={(e) => setObtidoEm(e.target.value)} />
-          </div>
-          <Button size="sm" disabled={!obtidoEm || registrar.isPending} onClick={() => registrar.mutate()}>Registrar consentimento</Button>
-        </div>
+        <Badge variant="outline">Sem consentimento de imagem vigente — fotos novas bloqueadas</Badge>
       )}
+      {!vigente && <span className="text-xs text-muted-foreground">Registre em &quot;Consentimentos&quot;, com o termo assinado.</span>}
     </div>
   );
 }
@@ -276,7 +252,7 @@ export function LesoesSecao({ pacienteId }: { pacienteId: string }) {
         {!q.isError && <Badge variant="secondary">{itens.length}</Badge>}
       </div>
       <div className="space-y-3 px-4 pb-4">
-        <ConsentimentoImagemBloco pacienteId={pacienteId} />
+        <ConsentimentoImagemStatus pacienteId={pacienteId} />
         {q.isLoading ? <Skeleton className="h-16 w-full" /> : q.isError ? (
           <ErroConsulta erro={q.error} refetch={q.refetch} recurso="as lesões" />
         ) : itens.length === 0 ? (

@@ -9,7 +9,7 @@ Turning the production `nuvita` repo (real patients, GitHub ericolimaeducador-ux
 - Stages 1–4, 5a, 5b, 5c, 5d and R1 are DONE and merged into `estomaterapia/integracao` (PRs #18–#25, #27–#36; integracao HEAD 6a46b65 =
   merge of #35). #33 = handoff docs, #34 = mongoose 8.24.7, #36 = mongodb+srv guard + dated audit exception.
 - Stage R2 in progress, one PR per slice. R2a (attachment integrity) merged (#37). R2b (post-signature pending center) merged (#39,
-  integracao bbd2820). R2c (protected draft) merged (#40, integracao c5801c4). R2d (completeness policy) on branch `estomaterapia/r2d-completude`, PR open.
+  integracao bbd2820). R2c (protected draft) merged (#40, integracao c5801c4). R2d (completeness policy) merged (#41, integracao 9b5e59e). R2e (consent by purpose) on branch `estomaterapia/r2e-consentimentos`, PR open.
 - `main` contains the new base through the accidental merge #26, with NO deploy. Production = 7520a9b = branch `producao/2026-10-21`.
   NEVER deploy from `main` before Phase 4.
 - Infrastructure target changed on 2026-11-25: Hostinger VPS + Coolify (see INFRASTRUCTURE DECISION). Execution has no date yet; until then
@@ -53,7 +53,8 @@ All PRs below are MERGED into `estomaterapia/integracao` (except #26, which went
 | #37 | R2a — attachment integrity | Server-side hash on a definitive copy + manifest in the seal. See "Stage R2" below. |
 | #39 | R2b — post-signature pending center | `/pendencias` + idempotent audit re-record routes. See "Stage R2" below. |
 | #40 | R2c — protected draft | Autosave, indicator, leave guard, 409 keeps text. See "Stage R2" below. |
-| R2d | R2 — completeness policy | PR open. See "Stage R2" below. |
+| #41 | R2d — completeness policy | Missing key items must be marked at signing; sealed. See "Stage R2" below. |
+| R2e | R2 — consent by purpose | PR open. See "Stage R2" below. |
 
 - CLASSIFICATION MEANING (corrected in 5b, confirmed by Erico): IU = incontinência urinária E anal; FA = feridas; OT = ostomias.
   Stage 2 had recorded FA = "incontinência fecal" and OT = "outras áreas" (a deduction). Enum values/data unchanged.
@@ -78,7 +79,7 @@ b) **Stage R2 — reliability** (one PR per slice):
    - ~~protected draft~~ → R2c (#40);
    - ~~consultation completeness policy~~ → R2d (decided by Erico 2026-12-18);
    - return plan once written in the new system;
-   - consent by purpose and version.
+   - ~~consent by purpose and version~~ → R2e (decided by Erico 2026-12-18);
 c) **Stage 5e (scale engine + external score) and 5f (AI)** depend on the structured compendium package from Erico's other project: Markdown per
    chapter, JSON manifest with a verification block and sha256, index of the 17 instruments WITHOUT item text, `regras-ia.json`. Do not start
    without it. (5f: origem IA_ACEITA / IA_EDITADA already modelled, not writable yet.)
@@ -308,3 +309,32 @@ Implementation:
 - Pre-operative marking (demarcação) unchanged: it already has its own required fields.
 - TODO(legal): not verified in an official source whether Res. Cofen 736/2024 requires every stage to be recorded in every consultation.
   This is a SERVICE PROTOCOL rule, not a regulatory citation.
+
+### R2e — patient consent by purpose and term version (decided by Erico on 2026-12-18, all recommended options)
+LGPD basis checked on an official source: art. 8º § 2º (the controller has the burden of proof that consent was obtained lawfully) and
+§ 4º (consent must refer to specific purposes; generic authorizations are void).
+Decisions:
+1. Purposes recorded separately: IMAGEM_PRONTUARIO (wound/marking photos for care — the photo guard), ENSINO, PUBLICACAO_CIENTIFICA.
+   The commercial sharing consent (Right 9, 5d) was NOT selected and stays exactly as it is, in its own module.
+2. Proof: a consent only exists with the SIGNED TERM attached (photo/PDF; R2a integrity flow: copy to definitive key + server-side SHA-256).
+3. Term versions: every published version says whether it requires renewal (purpose change: yes; wording: no).
+4. Teaching/publication: record only for now; the guard comes with the feature that uses those data.
+Implementation:
+- Shared rule `packages/shared/src/consulta/consentimentos.ts`: purposes, `VERSOES_TERMO_CONSENTIMENTO` (history; never delete entries),
+  `versaoVigenteTermo`, `situacaoConsentimento` (VIGENTE / REVOGADO / SUBSTITUIDO / RENOVACAO_NECESSARIA; unknown version = renewal).
+- API `/consentimentos-paciente` (ENFERMEIRO only; SUPER_ADMIN refused by the service): GET (board per purpose + history), POST (register),
+  POST `:id/revogar`, POST `termos` (presign), POST `termos/:anexoId/confirmar`, GET `termos/:anexoId/url` (audited read).
+  Register only on the CURRENT term version, only with a confirmed term of the same patient, `obtidoEm` not in the future; a vigente one
+  of the same purpose -> 409 (revoke first); one that needs renewal is SUBSTITUTED by the new record (nothing deleted).
+- Collections `consentimentos_paciente` and `consentimentos_paciente_anexos`. PRODUCTION INDEX (autoIndex is dev only) — create manually:
+  `{clinicaId:1, pacienteId:1, finalidade:1}` unique, partialFilterExpression `{revogadoEm:{$type:"null"}, substituidoEm:{$type:"null"}}`,
+  name `consentimento_paciente_aberto_unico`; plus `{clinicaId:1, pacienteId:1, criadoEm:-1}` and `{clinicaId:1}` on the anexos.
+- The photo guard (wound photos in the consultation, marking photos) now requires a VIGENTE IMAGEM_PRONTUARIO consent. The old
+  `/consentimentos-imagem` endpoints were removed; the old `consentimentos_imagem` collection is NOT deleted (it stays in the database,
+  unused). Old image consents had no signed term, so under decision 2 they do not count — only test data existed (never deployed).
+- Audit (ids, purpose, version — no clinical data): CONSENTIMENTO_PACIENTE_REGISTRADO/REVOGADO, CONSENTIMENTO_TERMO_UPLOAD_URL_CREATED,
+  _CONFIRMADO, _RECUSADO, _VIEW_URL_CREATED.
+- Web: new "Consentimentos" section on the patient page (nurse): one card per purpose (status, version, signed date, view signed term,
+  revoke, register/renew with date + file). The wound section now only shows whether photos are allowed. Vite dev proxy updated.
+- TODO(legal): the TEXTS of the three terms do not exist — the lawyer writes them. Current versions are "modelo provisório"; when the text
+  is approved, add a new version entry (with `exigeRenovacao` per the change) and keep the text in docs/legal.

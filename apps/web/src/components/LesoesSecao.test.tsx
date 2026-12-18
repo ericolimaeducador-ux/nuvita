@@ -5,14 +5,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { HistoricoLesao, Lesao } from '@/types';
 
-const mocks = vi.hoisted(() => ({ historico: vi.fn(), corrigir: vi.fn(), getCons: vi.fn(), registrar: vi.fn(), revogar: vi.fn() }));
+const mocks = vi.hoisted(() => ({ historico: vi.fn(), corrigir: vi.fn(), getCons: vi.fn() }));
 
 vi.mock('@/api/resources', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/api/resources')>();
   return {
     ...original,
     lesoesApi: { ...original.lesoesApi, historico: mocks.historico, corrigir: mocks.corrigir },
-    consentimentoImagemApi: { get: mocks.getCons, registrar: mocks.registrar, revogar: mocks.revogar },
+    consentimentosPacienteApi: { ...original.consentimentosPacienteApi, listar: mocks.getCons },
   };
 });
 
@@ -24,6 +24,18 @@ const lesao = (over: Partial<Lesao>): Lesao => ({
   ...over,
 });
 
+// R2e: quadro de consentimentos por finalidade (só a finalidade de imagem importa aqui).
+const quadro = (situacao: string | null) => ({
+  finalidades: [
+    {
+      finalidade: 'IMAGEM_PRONTUARIO',
+      versaoVigente: { versao: 'imagem-2026-12-v1' },
+      atual: situacao ? { id: 'cons1', situacao, obtidoEm: '2026-11-06T09:00:00Z' } : null,
+    },
+  ],
+  historico: [],
+});
+
 function montar() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<MemoryRouter><QueryClientProvider client={client}><LesoesSecao pacienteId="p1" /></QueryClientProvider></MemoryRouter>);
@@ -32,7 +44,7 @@ function montar() {
 describe('LesoesSecao (5c) — histórico somente leitura', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((m) => m.mockReset());
-    mocks.getCons.mockResolvedValue({ vigente: null, historico: [] });
+    mocks.getCons.mockResolvedValue(quadro(null));
   });
 
   it('lista na ordem da API (abertas primeiro), linha do tempo com o método de cada medida e gráfico', async () => {
@@ -58,26 +70,23 @@ describe('LesoesSecao (5c) — histórico somente leitura', () => {
     expect(within(itens[1]).getByText('Nenhuma avaliação em consulta assinada.')).toBeInTheDocument();
   });
 
-  it('consentimento: sem vigente mostra o bloqueio e registra; com vigente permite revogar', async () => {
-    const user = userEvent.setup();
+  it('R2e: mostra só a situação do consentimento de imagem (registro fica na seção Consentimentos)', async () => {
     mocks.historico.mockResolvedValue([]);
-    mocks.registrar.mockResolvedValue({});
+    const { unmount } = montar();
+    expect(await screen.findByText('Sem consentimento de imagem vigente — fotos novas bloqueadas')).toBeInTheDocument();
+    expect(screen.getByText(/Registre em "Consentimentos"/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Registrar consentimento|Revogar/ })).not.toBeInTheDocument();
+    unmount();
+    mocks.getCons.mockResolvedValue(quadro('VIGENTE'));
     montar();
-    expect(await screen.findByText('Sem consentimento vigente — fotos novas bloqueadas')).toBeInTheDocument();
-    expect(screen.getByText(/TODO legal/)).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Obtido em'), '2026-11-06T09:00');
-    await user.click(screen.getByRole('button', { name: 'Registrar consentimento' }));
-    await waitFor(() => expect(mocks.registrar).toHaveBeenCalledWith('p1', expect.stringMatching(/^2026-11-06T\d{2}:00:00\.000Z$/)));
+    expect(await screen.findByText('Consentimento de imagem vigente — fotos liberadas')).toBeInTheDocument();
   });
 
-  it('com consentimento vigente: botão Revogar chama a API', async () => {
-    const user = userEvent.setup();
+  it('R2e: consentimento pedindo renovação conta como NÃO vigente (fotos bloqueadas)', async () => {
     mocks.historico.mockResolvedValue([]);
-    mocks.getCons.mockResolvedValue({ vigente: { id: 'cons1', obtidoEm: '2026-11-06T09:00:00Z' }, historico: [] });
-    mocks.revogar.mockResolvedValue({});
+    mocks.getCons.mockResolvedValue(quadro('RENOVACAO_NECESSARIA'));
     montar();
-    await user.click(await screen.findByRole('button', { name: 'Revogar' }));
-    await waitFor(() => expect(mocks.revogar).toHaveBeenCalledWith('cons1'));
+    expect(await screen.findByText('Sem consentimento de imagem vigente — fotos novas bloqueadas')).toBeInTheDocument();
   });
 
   it('correção versionada exige motivo de 10+ caracteres e envia a versão vista', async () => {

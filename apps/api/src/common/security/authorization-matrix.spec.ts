@@ -31,7 +31,8 @@ import { CaptacaoController } from '../../modules/captacao/presentation/captacao
 import { AvaliacaoIUController } from '../../modules/avaliacao-iu/presentation/avaliacao-iu.controller';
 import { CobrancasController } from '../../modules/cobrancas/presentation/cobrancas.controller';
 import { ConsultasController } from '../../modules/consultas/presentation/consultas.controller';
-import { ConsentimentosImagemController, LesoesController } from '../../modules/consultas/presentation/lesoes.controller';
+import { LesoesController } from '../../modules/consultas/presentation/lesoes.controller';
+import { ConsentimentosPacienteController } from '../../modules/consultas/presentation/consentimentos-paciente.controller';
 import { EstomasController } from '../../modules/consultas/presentation/estomas.controller';
 import { DemarcacoesController } from '../../modules/consultas/presentation/demarcacoes.controller';
 import { ConsentimentoComercialController } from '../../modules/consentimento-comercial/consentimento-comercial.controller';
@@ -55,7 +56,7 @@ const CONTROLLERS = [
   InscricoesTesteController, LembretesAgendamentoController, NotificacoesController,
   ObservacoesPacienteController, PacientesController, ProntuariosController, SuperAdminController,
   EntregasController, ProdutosController, ChecklistDocumentosController, FollowUpController, CaptacaoController, AvaliacaoIUController, CobrancasController, ConsultasController,
-  LesoesController, ConsentimentosImagemController, EstomasController, DemarcacoesController, ConsentimentoComercialController,
+  LesoesController, ConsentimentosPacienteController, EstomasController, DemarcacoesController, ConsentimentoComercialController,
   TelemedicinaController, TelemedicinaAcessoController, TicketsController,
 ];
 

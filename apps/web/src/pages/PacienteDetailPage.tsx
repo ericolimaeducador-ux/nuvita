@@ -36,6 +36,7 @@ import { AvaliacaoIuSecao } from '@/components/AvaliacaoIuSecao';
 import { CobrancasSecao } from '@/components/CobrancasSecao';
 import { ConsultasSecao } from '@/components/ConsultasSecao';
 import { LesoesSecao } from '@/components/LesoesSecao';
+import { ConsentimentosSecao } from '@/components/ConsentimentosSecao';
 import { EstomasSecao } from '@/components/EstomasSecao';
 import { DemarcacoesSecao } from '@/components/DemarcacoesSecao';
 import { ChecklistSecao } from '@/components/ChecklistSecao';
@@ -325,7 +326,14 @@ export function PacienteDetailPage() {
         </SectionErrorBoundary>
       )}
 
-      {/* Lesões (feridas, etapa 5c): histórico somente leitura + consentimento de imagem; só enfermeiro, paciente FA. */}
+      {/* R2e: consentimentos por finalidade (imagem no prontuário, ensino, publicação) com termo assinado; só enfermeiro. */}
+      {ehEnfermeiro && (
+        <SectionErrorBoundary secao="Consentimentos">
+          <ConsentimentosSecao pacienteId={id} />
+        </SectionErrorBoundary>
+      )}
+
+      {/* Lesões (feridas, etapa 5c): histórico somente leitura + situação do consentimento de imagem; só enfermeiro, paciente FA. */}
       {ehEnfermeiro && ((pacQ.data?.classificacoes ?? []) as string[]).includes('FA') && (
         <SectionErrorBoundary secao="Lesões">
           <LesoesSecao pacienteId={id} />

@@ -11,7 +11,8 @@ import type {
   Entrega,
   AdendoConsulta,
   AnexoConsulta,
-  ConsentimentoImagem,
+  ConsentimentoPaciente,
+  QuadroConsentimentos,
   ConsentimentoComercial,
   Demarcacao,
   Estoma,
@@ -854,12 +855,30 @@ export const lesoesApi = {
     api.patch<Lesao>(`/lesoes/${id}`, payload).then((r) => r.data),
 };
 
-export const consentimentoImagemApi = {
-  get: (pacienteId: string) =>
-    api.get<{ vigente: ConsentimentoImagem | null; historico: ConsentimentoImagem[] }>('/consentimentos-imagem', { params: { pacienteId } }).then((r) => r.data),
-  registrar: (pacienteId: string, obtidoEm: string) =>
-    api.post<ConsentimentoImagem>('/consentimentos-imagem', { pacienteId, obtidoEm }).then((r) => r.data),
-  revogar: (id: string) => api.post<ConsentimentoImagem>(`/consentimentos-imagem/${id}/revogar`).then((r) => r.data),
+// R2e: consentimento por finalidade (imagem no prontuário, ensino, publicação) com termo assinado anexado.
+export const consentimentosPacienteApi = {
+  listar: (pacienteId: string) => api.get<QuadroConsentimentos>('/consentimentos-paciente', { params: { pacienteId } }).then((r) => r.data),
+  /** Termo assinado: presign -> PUT direto -> confirmar (o servidor confere o hash). Devolve o id do anexo confirmado. */
+  enviarTermo: async (pacienteId: string, file: File): Promise<string> => {
+    const hash = await sha256Hex(file);
+    const presign = await api
+      .post<{ anexo: { id: string }; uploadUrl: string; requiredHeaders: Record<string, string> }>('/consentimentos-paciente/termos', {
+        pacienteId,
+        mimeType: file.type,
+        tamanho: file.size,
+        hash,
+      })
+      .then((r) => r.data);
+    // NÃO usar a instância `api` no PUT: ela anexaria Authorization e quebraria a assinatura da URL do R2.
+    const put = await fetch(presign.uploadUrl, { method: 'PUT', headers: presign.requiredHeaders, body: file });
+    if (!put.ok) throw new Error('Falha ao enviar o termo para o armazenamento.');
+    await api.post(`/consentimentos-paciente/termos/${presign.anexo.id}/confirmar`);
+    return presign.anexo.id;
+  },
+  urlTermo: (anexoId: string) => api.get<{ url: string }>(`/consentimentos-paciente/termos/${anexoId}/url`).then((r) => r.data),
+  registrar: (dados: { pacienteId: string; finalidade: string; versaoTermo: string; obtidoEm: string; anexoTermoId: string }) =>
+    api.post<ConsentimentoPaciente>('/consentimentos-paciente', dados).then((r) => r.data),
+  revogar: (id: string) => api.post<ConsentimentoPaciente>(`/consentimentos-paciente/${id}/revogar`).then((r) => r.data),
 };
 
 // ---------- Ostomia (etapa 5d): estomas, demarcações e consentimento comercial (só ENFERMEIRO) ----------

@@ -11,3 +11,4 @@ export * from './modulo-ostomia';
 export * from './demarcacao';
 export * from './direito9';
 export * from './completude';
+export * from './consentimentos';

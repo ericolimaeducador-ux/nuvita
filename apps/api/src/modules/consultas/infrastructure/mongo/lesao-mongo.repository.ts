@@ -2,14 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { LesaoRepository, MudancaStatusLesao, NovaLesao } from '../../application/ports/lesao.repository';
-import { ConsentimentoImagem, CorrecaoLesao, IdentificacaoLesao, Lesao } from '../../domain/lesao.entity';
-import { ConsentimentoImagemDocument, ConsentimentoImagemMongo, LesaoDocument, LesaoMongo } from './lesao.schema';
+import { CorrecaoLesao, IdentificacaoLesao, Lesao } from '../../domain/lesao.entity';
+import { LesaoDocument, LesaoMongo } from './lesao.schema';
 
 @Injectable()
 export class LesaoMongoRepository implements LesaoRepository {
   constructor(
     @InjectModel(LesaoMongo.name) private readonly lesoes: Model<LesaoDocument>,
-    @InjectModel(ConsentimentoImagemMongo.name) private readonly consentimentos: Model<ConsentimentoImagemDocument>,
   ) {}
 
   async create(data: NovaLesao): Promise<Lesao> {
@@ -73,29 +72,6 @@ export class LesaoMongoRepository implements LesaoRepository {
       )
       .lean();
     return doc ? this.comId<Lesao>(doc) : null;
-  }
-
-  async createConsentimento(data: Omit<ConsentimentoImagem, 'id' | 'criadoEm' | 'revogadoEm' | 'revogadoPor'>): Promise<ConsentimentoImagem> {
-    const doc = await this.consentimentos.create({ ...data, revogadoEm: null, revogadoPor: null });
-    return this.comId<ConsentimentoImagem>(doc.toObject() as unknown as Record<string, unknown>);
-  }
-
-  async consentimentoVigente(clinicaId: string, pacienteId: string): Promise<ConsentimentoImagem | null> {
-    const doc = await this.consentimentos.findOne({ clinicaId, pacienteId, revogadoEm: null }).sort({ criadoEm: -1 }).lean();
-    return doc ? this.comId<ConsentimentoImagem>(doc) : null;
-  }
-
-  async listConsentimentos(clinicaId: string, pacienteId: string): Promise<ConsentimentoImagem[]> {
-    const docs = await this.consentimentos.find({ clinicaId, pacienteId }).sort({ criadoEm: -1, _id: -1 }).lean();
-    return docs.map((d) => this.comId<ConsentimentoImagem>(d));
-  }
-
-  async revogarConsentimento(clinicaId: string, id: string, por: string, em: Date): Promise<ConsentimentoImagem | null> {
-    if (!isValidObjectId(id)) return null;
-    const doc = await this.consentimentos
-      .findOneAndUpdate({ _id: id, clinicaId, revogadoEm: null }, { $set: { revogadoEm: em, revogadoPor: por } }, { new: true })
-      .lean();
-    return doc ? this.comId<ConsentimentoImagem>(doc) : null;
   }
 
   private comId<T>(doc: Record<string, unknown>): T {

@@ -12,7 +12,16 @@ import { CobrancasModule } from '../cobrancas/cobrancas.module';
 import { PacientesModule } from '../pacientes/pacientes.module';
 import { ProdutosModule } from '../produtos/produtos.module';
 import { LesoesService } from './application/lesoes.service';
-import { LESAO_REPOSITORY, ESTOMA_REPOSITORY, DEMARCACAO_REPOSITORY } from './consultas.constants';
+import { LESAO_REPOSITORY, ESTOMA_REPOSITORY, DEMARCACAO_REPOSITORY, CONSENTIMENTO_PACIENTE_REPOSITORY } from './consultas.constants';
+import { ConsentimentosPacienteService } from './application/consentimentos-paciente.service';
+import { ConsentimentoPacienteMongoRepository } from './infrastructure/mongo/consentimento-paciente-mongo.repository';
+import {
+  AnexoTermoConsentimentoMongo,
+  AnexoTermoConsentimentoSchema,
+  ConsentimentoPacienteMongo,
+  ConsentimentoPacienteSchema,
+} from './infrastructure/mongo/consentimento-paciente.schema';
+import { ConsentimentosPacienteController } from './presentation/consentimentos-paciente.controller';
 import { EstomasService } from './application/estomas.service';
 import { DemarcacoesService } from './application/demarcacoes.service';
 import { PendenciasService } from './application/pendencias.service';
@@ -30,8 +39,8 @@ import {
 import { EstomasController } from './presentation/estomas.controller';
 import { DemarcacoesController } from './presentation/demarcacoes.controller';
 import { LesaoMongoRepository } from './infrastructure/mongo/lesao-mongo.repository';
-import { ConsentimentoImagemMongo, ConsentimentoImagemSchema, LesaoMongo, LesaoSchema } from './infrastructure/mongo/lesao.schema';
-import { ConsentimentosImagemController, LesoesController } from './presentation/lesoes.controller';
+import { LesaoMongo, LesaoSchema } from './infrastructure/mongo/lesao.schema';
+import { LesoesController } from './presentation/lesoes.controller';
 import { ConsultasService } from './application/consultas.service';
 import { CONSULTA_REPOSITORY } from './consultas.constants';
 import { AreaModuloAvaliacao, VALIDADORES_MODULO } from '../../../../../packages/shared/src/consulta';
@@ -57,7 +66,9 @@ import { ConsultasController } from './presentation/consultas.controller';
       { name: AdendoConsultaMongo.name, schema: AdendoConsultaSchema },
       { name: AnexoConsultaMongo.name, schema: AnexoConsultaSchema },
       { name: LesaoMongo.name, schema: LesaoSchema },
-      { name: ConsentimentoImagemMongo.name, schema: ConsentimentoImagemSchema },
+      // R2e: a coleção antiga `consentimentos_imagem` NÃO é apagada (fica no banco), mas deixa de ser usada.
+      { name: ConsentimentoPacienteMongo.name, schema: ConsentimentoPacienteSchema },
+      { name: AnexoTermoConsentimentoMongo.name, schema: AnexoTermoConsentimentoSchema },
       { name: EstomaMongo.name, schema: EstomaSchema },
       { name: DemarcacaoMongo.name, schema: DemarcacaoSchema },
       { name: AdendoDemarcacaoMongo.name, schema: AdendoDemarcacaoSchema },
@@ -69,7 +80,7 @@ import { ConsultasController } from './presentation/consultas.controller';
     CobrancasModule,
     ProdutosModule,
   ],
-  controllers: [ConsultasController, LesoesController, ConsentimentosImagemController, EstomasController, DemarcacoesController],
+  controllers: [ConsultasController, LesoesController, ConsentimentosPacienteController, EstomasController, DemarcacoesController],
   providers: [
     ConsultasService,
     LesoesService,
@@ -91,6 +102,8 @@ import { ConsultasController } from './presentation/consultas.controller';
     { provide: CONSULTA_ANEXO_STORAGE, useExisting: S3DocumentStorageService },
     { provide: CONSULTA_REPOSITORY, useClass: ConsultaMongoRepository },
     { provide: LESAO_REPOSITORY, useClass: LesaoMongoRepository },
+    { provide: CONSENTIMENTO_PACIENTE_REPOSITORY, useClass: ConsentimentoPacienteMongoRepository },
+    ConsentimentosPacienteService,
     { provide: ESTOMA_REPOSITORY, useClass: EstomaMongoRepository },
     { provide: DEMARCACAO_REPOSITORY, useClass: DemarcacaoMongoRepository },
     { provide: AUDIT_LOG_REPOSITORY, useClass: AuditLogMongoRepository },
